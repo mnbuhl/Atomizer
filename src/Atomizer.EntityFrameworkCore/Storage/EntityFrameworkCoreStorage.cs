@@ -244,6 +244,27 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         throw UnsupportedProviderException(_providerCache.ProviderName);
     }
 
+    public async Task<int> RenewLeasesAsync(
+        LeaseToken leaseToken,
+        IReadOnlyCollection<Guid> jobIds,
+        DateTimeOffset now,
+        TimeSpan visibilityTimeout,
+        CancellationToken cancellationToken
+    )
+    {
+        var token = leaseToken.Token;
+        DateTimeOffset? visibleAt = now.Add(visibilityTimeout);
+
+        return await JobEntities
+            .Where(job =>
+                jobIds.Contains(job.Id) && job.LeaseToken == token && job.Status == AtomizerEntityJobStatus.Processing
+            )
+            .ExecuteUpdateAsync(
+                setters => setters.SetProperty(job => job.VisibleAt, visibleAt).SetProperty(job => job.UpdatedAt, now),
+                cancellationToken
+            );
+    }
+
     public async Task<int> ReleaseLeasedAsync(
         LeaseToken leaseToken,
         DateTimeOffset now,

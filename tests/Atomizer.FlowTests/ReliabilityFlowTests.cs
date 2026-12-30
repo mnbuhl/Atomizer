@@ -1,3 +1,4 @@
+using Atomizer.FlowTests.Infrastructure;
 using Atomizer.FlowTests.TestJobs;
 
 namespace Atomizer.FlowTests;
@@ -74,6 +75,58 @@ public abstract partial class AtomizerFlowTests
         );
         completed.LeaseToken.Should().BeNull();
         _recorder.AttemptsFor(key).Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task VisibilityTimeout_WhenJobOutlastsTimeout_ShouldRunJobOnce()
+    {
+        // A second host competes for the same queue wherever the storage is shared between hosts.
+        Action<FlowHostOptions> configure = options => options.QueueVisibilityTimeout = TimeSpan.FromSeconds(1);
+        var host = await StartHostAsync(configure);
+        await StartHostAsync(configure);
+        var key = NewKey();
+
+        var jobId = await host.Client.EnqueueAsync(
+            new LongRunningFlowPayload(key, TimeSpan.FromSeconds(3.5)),
+            cancellation: TestContext.Current.CancellationToken
+        );
+
+        var completed = await host.WaitForJobAsync(
+            jobId,
+            job => job.Status == AtomizerJobStatus.Completed,
+            TestContext.Current.CancellationToken
+        );
+        var attempt = _recorder.AttemptsFor(key).Should().ContainSingle().Subject;
+        completed.Attempts.Should().Be(1);
+        completed.CompletedAt.Should().BeAfter(attempt.StartedAt.AddSeconds(3));
+    }
+
+    [Fact]
+    public async Task VisibilityTimeout_WhenLeasedJobWaitsForWorkerPastTimeout_ShouldRunJobOnce()
+    {
+        var host = await StartHostAsync(options =>
+        {
+            options.AutoStart = false;
+            options.QueueDegreeOfParallelism = 1;
+            options.QueueVisibilityTimeout = TimeSpan.FromSeconds(1);
+        });
+        var key = NewKey();
+        var payload = new LongRunningFlowPayload(key, TimeSpan.FromSeconds(2.5));
+        for (var i = 0; i < 2; i++)
+        {
+            await host.Client.EnqueueAsync(payload, cancellation: TestContext.Current.CancellationToken);
+        }
+
+        await host.StartAsync(TestContext.Current.CancellationToken);
+        await host.WaitForJobsAsync(
+            jobs => jobs.Count(job => job.Status == AtomizerJobStatus.Completed) == 2,
+            "Both long-running jobs should complete.",
+            TestContext.Current.CancellationToken
+        );
+
+        // Any duplicate would already be leased and queued behind the two originals.
+        await Task.Delay(TimeSpan.FromMilliseconds(500), TestContext.Current.CancellationToken);
+        _recorder.AttemptsFor(key).Select(attempt => attempt.JobId).Should().HaveCount(2).And.OnlyHaveUniqueItems();
     }
 
     [Fact]

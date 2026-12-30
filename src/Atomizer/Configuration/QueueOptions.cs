@@ -23,8 +23,11 @@ public sealed class QueueOptions
     public int DegreeOfParallelism { get; set; } = 4;
 
     /// <summary>
-    /// Gets or sets the visibility timeout for jobs in the queue.
-    /// <remarks>Default is 10 minutes, meaning that once a job is picked up for processing, it will not be visible to other workers for 10 minutes.</remarks>
+    /// Gets or sets how long a leased job stays invisible to other workers without its lease being renewed.
+    /// <remarks>
+    /// Default is 10 minutes. The lease is renewed while the job waits for a worker or runs, so a job may take longer
+    /// than this. The timeout decides how soon a job can be picked up again when its worker stops renewing the lease.
+    /// </remarks>
     /// </summary>
     public TimeSpan VisibilityTimeout { get; set; } = TimeSpan.FromMinutes(10);
 

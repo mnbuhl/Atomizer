@@ -24,12 +24,18 @@ public class QueuePumpTests
         var clock = Substitute.For<IAtomizerClock>();
         workerFactory.Create(Arg.Any<QueueKey>(), Arg.Any<int>()).Returns(worker);
         worker
-            .RunAsync(Arg.Any<ChannelReader<JobBatch>>(), Arg.Any<CancellationToken>(), Arg.Any<CancellationToken>())
+            .RunAsync(
+                Arg.Any<ChannelReader<JobBatch>>(),
+                Arg.Any<InFlightJobs>(),
+                Arg.Any<CancellationToken>(),
+                Arg.Any<CancellationToken>()
+            )
             .Returns(Task.CompletedTask);
         poller
             .RunAsync(
                 Arg.Any<QueueOptions>(),
                 Arg.Any<LeaseToken>(),
+                Arg.Any<InFlightJobs>(),
                 Arg.Any<Channel<JobBatch>>(),
                 Arg.Any<CancellationToken>()
             )
@@ -54,6 +60,7 @@ public class QueuePumpTests
             .RunAsync(
                 Arg.Any<QueueOptions>(),
                 Arg.Any<LeaseToken>(),
+                Arg.Any<InFlightJobs>(),
                 Arg.Any<Channel<JobBatch>>(),
                 Arg.Any<CancellationToken>()
             );
@@ -73,12 +80,18 @@ public class QueuePumpTests
         var clock = Substitute.For<IAtomizerClock>();
         workerFactory.Create(Arg.Any<QueueKey>(), Arg.Any<int>()).Returns(worker);
         worker
-            .RunAsync(Arg.Any<ChannelReader<JobBatch>>(), Arg.Any<CancellationToken>(), Arg.Any<CancellationToken>())
+            .RunAsync(
+                Arg.Any<ChannelReader<JobBatch>>(),
+                Arg.Any<InFlightJobs>(),
+                Arg.Any<CancellationToken>(),
+                Arg.Any<CancellationToken>()
+            )
             .Returns(Task.CompletedTask);
         poller
             .RunAsync(
                 Arg.Any<QueueOptions>(),
                 Arg.Any<LeaseToken>(),
+                Arg.Any<InFlightJobs>(),
                 Arg.Any<Channel<JobBatch>>(),
                 Arg.Any<CancellationToken>()
             )
@@ -115,10 +128,15 @@ public class QueuePumpTests
         var executionCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         workerFactory.Create(Arg.Any<QueueKey>(), Arg.Any<int>()).Returns(worker);
         worker
-            .RunAsync(Arg.Any<ChannelReader<JobBatch>>(), Arg.Any<CancellationToken>(), Arg.Any<CancellationToken>())
+            .RunAsync(
+                Arg.Any<ChannelReader<JobBatch>>(),
+                Arg.Any<InFlightJobs>(),
+                Arg.Any<CancellationToken>(),
+                Arg.Any<CancellationToken>()
+            )
             .Returns(async call =>
             {
-                var executionToken = call.ArgAt<CancellationToken>(2);
+                var executionToken = call.ArgAt<CancellationToken>(3);
                 workerStarted.SetResult();
                 using var registration = executionToken.Register(() => executionCancelled.TrySetResult());
                 await executionCancelled.Task;
@@ -130,6 +148,7 @@ public class QueuePumpTests
             .RunAsync(
                 Arg.Any<QueueOptions>(),
                 Arg.Any<LeaseToken>(),
+                Arg.Any<InFlightJobs>(),
                 Arg.Any<Channel<JobBatch>>(),
                 Arg.Any<CancellationToken>()
             )

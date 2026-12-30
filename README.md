@@ -8,7 +8,7 @@ Atomizer is a modern, high-performance job scheduling and queueing framework for
 
 - **Effortless distributed scaling:** Atomizer works seamlessly in clustered setups, letting you process jobs across multiple servers for true horizontal scalability.
 - **Flexible architecture:** Plug in your preferred storage backend, configure multiple queues, and extend with custom drivers or handlers.
-- **Reliable and robust:** Enjoy graceful shutdowns, automatic retries, and job visibility timeouts to ensure jobs are never lost or duplicated.
+- **Reliable and robust:** Enjoy graceful shutdowns, automatic retries, and renewable job leases. Jobs run at least once: a running job keeps its lease, and a job from a crashed server is picked up again.
 - **Developer-friendly:** Atomizer integrates with ASP.NET Core DI, logging, and modern C# features, so you can focus on your business logic.
 
 ## Features
@@ -20,7 +20,7 @@ Atomizer is a modern, high-performance job scheduling and queueing framework for
 - ♻️ **Advanced Retry Policies** — Automatic, configurable retries to keep your jobs running smoothly—even when things go wrong.
 - 🛑 **Graceful Shutdown** — Ensure in-flight jobs finish and pending batched jobs are safely released for re-processing during shutdowns.
 - 📦 **Batch Processing** — Tune throughput with batch size and parallelism settings per queue.
-- ⏳ **Visibility Timeout** — Prevent job duplication by locking jobs during processing.
+- ⏳ **Visibility Timeout** — Hide leased jobs from other workers. The lease is renewed while a job runs, so jobs can safely outlast the timeout.
 - 🕒 **FIFO Partitioned Processing** — Guarantee strict in-order, one-at-a-time execution per partition key (e.g. per customer, per entity).
 - 🧪 **In-Memory Driver** — Perfect for local development and testing; spin up queues instantly with zero setup.
 - 📈 **Dashboard** — Optional operational dashboard for jobs, schedules, queue statistics, worker heartbeats, and built-in job/schedule actions.
@@ -63,7 +63,7 @@ builder.Services.AddAtomizer(options =>
     {
         queue.DegreeOfParallelism = 4; // Max 4 jobs processed concurrently
         queue.BatchSize = 10; // Retrieve 10 jobs at a time
-        queue.VisibilityTimeout = TimeSpan.FromMinutes(5); // Prevent job duplication by "hiding" jobs for 5 minutes while processing
+        queue.VisibilityTimeout = TimeSpan.FromMinutes(5); // Hide a job for 5 minutes at a time; renewed automatically while it runs
         queue.StorageCheckInterval = TimeSpan.FromSeconds(15); // Poll for new jobs every 15 seconds
     });
     

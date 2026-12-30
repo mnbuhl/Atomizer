@@ -48,3 +48,12 @@ internal sealed class StopAndResumeFlowJob(FlowTestRecorder recorder) : IAtomize
         await Task.Delay(Timeout.InfiniteTimeSpan, context.CancellationToken);
     }
 }
+
+internal sealed class LongRunningFlowJob(FlowTestRecorder recorder) : IAtomizerJob<LongRunningFlowPayload>
+{
+    public async Task HandleAsync(LongRunningFlowPayload payload, JobContext context)
+    {
+        recorder.Record(payload.Key, context);
+        await Task.Delay(payload.Duration, context.CancellationToken);
+    }
+}

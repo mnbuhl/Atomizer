@@ -22,9 +22,13 @@ internal sealed class QueuePump : IQueuePump
 
     private readonly Channel<JobBatch> _channel;
     private readonly List<Task> _workers = new List<Task>();
+    private readonly InFlightJobs _inFlightJobs = new InFlightJobs();
+    private readonly LeaseRenewer _leaseRenewer;
+    private Task _leaseRenewal = Task.CompletedTask;
 
     private CancellationTokenSource _ioCts = new CancellationTokenSource();
     private CancellationTokenSource _executionCts = new CancellationTokenSource();
+    private readonly CancellationTokenSource _leaseRenewalCts = new CancellationTokenSource();
 
     private readonly LeaseToken _leaseToken;
 
@@ -55,6 +59,7 @@ internal sealed class QueuePump : IQueuePump
         );
 
         _leaseToken = new LeaseToken($"{identity.InstanceId}:*:{_queue.QueueKey}:*:{Guid.NewGuid():N}");
+        _leaseRenewer = new LeaseRenewer(_queue, _leaseToken, _inFlightJobs, serviceScopeFactory, clock, logger);
     }
 
     public void Start(CancellationToken cancellationToken)
@@ -68,8 +73,14 @@ internal sealed class QueuePump : IQueuePump
             _queue.DegreeOfParallelism
         );
 
+        // Start lease renewal. It outlives the I/O token so that jobs draining during shutdown keep their leases.
+        _leaseRenewal = Task.Run(() => _leaseRenewer.RunAsync(_leaseRenewalCts.Token), CancellationToken.None);
+
         // Start poller
-        _ = Task.Run(async () => await _poller.RunAsync(_queue, _leaseToken, _channel, _ioCts.Token), _ioCts.Token);
+        _ = Task.Run(
+            async () => await _poller.RunAsync(_queue, _leaseToken, _inFlightJobs, _channel, _ioCts.Token),
+            _ioCts.Token
+        );
 
         // Start workers
         var workers = Math.Max(1, _queue.DegreeOfParallelism);
@@ -78,7 +89,7 @@ internal sealed class QueuePump : IQueuePump
             var worker = _workerFactory.Create(_queue.QueueKey, i);
 
             var task = Task.Run(
-                async () => await worker.RunAsync(_channel.Reader, _ioCts.Token, _executionCts.Token),
+                async () => await worker.RunAsync(_channel.Reader, _inFlightJobs, _ioCts.Token, _executionCts.Token),
                 CancellationToken.None
             );
 
@@ -119,7 +130,11 @@ internal sealed class QueuePump : IQueuePump
             }
         }
 
-        // 4) Release any remaining leases for this pump
+        // 4) Stop renewing leases before they are released
+        _leaseRenewalCts.Cancel();
+        await _leaseRenewal;
+
+        // 5) Release any remaining leases for this pump
         try
         {
             using var scope = _serviceScopeFactory.CreateScope();
@@ -145,6 +160,7 @@ internal sealed class QueuePump : IQueuePump
         {
             _ioCts.Dispose();
             _executionCts.Dispose();
+            _leaseRenewalCts.Dispose();
         }
 
         _logger.LogInformation("Queue '{QueueKey}' stopped", _queue.QueueKey);
