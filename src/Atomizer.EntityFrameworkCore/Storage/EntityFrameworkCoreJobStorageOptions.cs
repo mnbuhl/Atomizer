@@ -6,8 +6,8 @@
 public class EntityFrameworkCoreJobStorageOptions
 {
     /// <summary>
-    /// Maximum time to wait when acquiring a database transaction lock before giving up.
+    /// Maximum time to wait for a storage write lease.
     /// </summary>
-    /// <remarks>Default is 30 seconds. If acquisition times out, the polling tick is skipped and retried on the next interval.</remarks>
+    /// <remarks>Default is 30 seconds. Polling attempts to acquire a lease without waiting.</remarks>
     public TimeSpan LockTimeout { get; set; } = TimeSpan.FromSeconds(30);
 }

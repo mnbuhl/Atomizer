@@ -36,7 +36,11 @@ public abstract class EntityFrameworkCoreFlowTestDriver : FlowTestDriver
 
     public override void ConfigureServices(IServiceCollection services, string runId)
     {
-        services.AddScoped(_ => CreateDbContext());
+        services.AddDbContext<FlowTestDbContext>(ConfigureProvider);
+        services.AddScoped(sp => new FlowTestDbContext(
+            sp.GetRequiredService<DbContextOptions<FlowTestDbContext>>(),
+            _schema
+        ));
     }
 
     public override void ConfigureStorage(AtomizerOptions options, string runId)
@@ -56,7 +60,7 @@ public abstract class EntityFrameworkCoreFlowTestDriver : FlowTestDriver
         await dbContext.SaveChangesAsync(cancellationToken);
     }
 
-    protected abstract void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder);
+    protected abstract void ConfigureProvider(DbContextOptionsBuilder optionsBuilder);
 
     private FlowTestDbContext CreateDbContext()
     {
@@ -78,7 +82,7 @@ public sealed class PostgreSqlFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 
     public override string Name => "PostgreSQL";
 
-    protected override void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder)
+    protected override void ConfigureProvider(DbContextOptionsBuilder optionsBuilder)
     {
         optionsBuilder.UseNpgsql(ConnectionString);
     }
@@ -94,7 +98,7 @@ public sealed class MySqlFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 
     public override string Name => "MySQL";
 
-    protected override void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder)
+    protected override void ConfigureProvider(DbContextOptionsBuilder optionsBuilder)
     {
         optionsBuilder.UseMySql(ConnectionString, ServerVersion.AutoDetect(ConnectionString));
     }
@@ -107,7 +111,7 @@ public sealed class SqlServerFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 
     public override string Name => "SQL Server";
 
-    protected override void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder)
+    protected override void ConfigureProvider(DbContextOptionsBuilder optionsBuilder)
     {
         var connectionString = new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = "atomizer" };
         optionsBuilder.UseSqlServer(connectionString.ConnectionString);

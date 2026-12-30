@@ -80,11 +80,13 @@ public abstract partial class AtomizerFlowTests
         var key = NewKey();
         var scheduleKey = new JobKey($"catchup-{key}");
         var now = DateTimeOffset.UtcNow;
+        // Leave time to observe the catch-up jobs before the next regular occurrence.
+        var nextRunMinute = now.AddMinutes(30).Minute;
 
         await host.Client.ScheduleRecurringAsync(
             new FlowPayload(key),
             scheduleKey,
-            Schedule.Every(10).Seconds(),
+            Schedule.Cron($"0 {nextRunMinute} * * * *"),
             options =>
             {
                 options.MisfirePolicy = MisfirePolicy.CatchUp;
@@ -92,7 +94,7 @@ public abstract partial class AtomizerFlowTests
             },
             TestContext.Current.CancellationToken
         );
-        await MoveScheduleIntoPastAsync(host, scheduleKey, now.AddSeconds(-31), now.AddSeconds(-30));
+        await MoveScheduleIntoPastAsync(host, scheduleKey, now.AddHours(-4), now.AddHours(-3));
 
         await host.StartAsync(TestContext.Current.CancellationToken);
 

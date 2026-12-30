@@ -17,6 +17,8 @@ public interface IAtomizerStorage
     /// (queue, partition key) before returning. For unpartitioned jobs, <see cref="AtomizerJob.SequenceNumber"/>
     /// must remain <see langword="null"/>. On an idempotency key collision, the existing job's sequence number
     /// is assigned to the passed-in job.
+    /// Call <see cref="AtomizerStorageExtensions.InsertWithLeaseAsync"/> to coordinate inserts through storage
+    /// that requires a write lease.
     /// </remarks>
     Task<Guid> InsertAsync(AtomizerJob job, CancellationToken cancellationToken);
 

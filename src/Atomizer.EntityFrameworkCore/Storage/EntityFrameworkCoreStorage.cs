@@ -1,19 +1,21 @@
 using Atomizer.Abstractions;
 using Atomizer.Core;
 using Atomizer.EntityFrameworkCore.Entities;
-using Atomizer.EntityFrameworkCore.Providers;
+using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
 namespace Atomizer.EntityFrameworkCore.Storage;
 
-internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
+internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage, IAtomizerWriteLeaseStorage
     where TDbContext : DbContext
 {
+    private const string SchedulerLeaseKey = "Atomizer:schedule-upserts";
+    private const string PartitionSequenceLeaseKey = "Atomizer:partition-sequences";
+
     private readonly TDbContext _dbContext;
     private readonly EntityFrameworkCoreJobStorageOptions _options;
     private readonly ILogger<EntityFrameworkCoreStorage<TDbContext>> _logger;
-    private readonly RelationalProviderCache _providerCache;
     private readonly IAtomizerClock _clock;
 
     private DbSet<AtomizerJobEntity> JobEntities => _dbContext.Set<AtomizerJobEntity>();
@@ -32,11 +34,10 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         _options = options;
         _logger = logger;
         _clock = clock;
-        _providerCache = RelationalProviderCache.Create(dbContext);
-        if (!_providerCache.IsSupportedProvider)
-        {
-            throw UnsupportedProviderException(_providerCache.ProviderName);
-        }
+        if (!dbContext.Database.SupportsDistributedLocks())
+            throw new LockingConfigurationException(
+                $"The EF Core provider '{dbContext.Database.ProviderName}' does not support Atomizer leases."
+            );
     }
 
     public async Task UpsertHeartbeatAsync(AtomizerActiveServer server, CancellationToken cancellationToken)
@@ -145,17 +146,13 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
 
     public async Task<Guid> InsertAsync(AtomizerJob job, CancellationToken cancellationToken)
     {
-        var entity = job.ToEntity();
-
-        var enforceIdempotency = job.IdempotencyKey != null;
-
-        if (enforceIdempotency)
+        if (job.IdempotencyKey is not null)
         {
             var existing = await JobEntities
                 .AsNoTracking()
                 .FirstOrDefaultAsync(j => j.IdempotencyKey == job.IdempotencyKey, cancellationToken);
 
-            if (existing != null)
+            if (existing is not null)
             {
                 _logger.LogDebug(
                     "Job with idempotency key {IdempotencyKey} already exists with ID {JobId}",
@@ -167,21 +164,18 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
             }
         }
 
-        if (job.PartitionKey != null && _providerCache.Dialect is not null)
+        var entity = job.ToEntity();
+        if (entity.PartitionKey is not null)
         {
-            var sql = _providerCache.Dialect.InsertJobWithSequence(job);
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(sql, cancellationToken);
-
-            var assigned = await JobEntities
-                .Where(j => j.Id == job.Id)
-                .Select(j => j.SequenceNumber)
-                .FirstAsync(cancellationToken);
-            job.SequenceNumber = assigned;
-            return job.Id;
+            var maxSequence = await JobEntities
+                .Where(j => j.QueueKey == entity.QueueKey && j.PartitionKey == entity.PartitionKey)
+                .MaxAsync(j => j.SequenceNumber, cancellationToken);
+            entity.SequenceNumber = checked((maxSequence ?? 0) + 1);
         }
 
         JobEntities.Add(entity);
         await _dbContext.SaveChangesAsync(cancellationToken);
+        job.SequenceNumber = entity.SequenceNumber;
         return entity.Id;
     }
 
@@ -230,52 +224,111 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         CancellationToken cancellationToken
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        var queueJobs = JobEntities.Where(job => job.QueueKey == queueKey.Key);
+        var dueJobs = queueJobs.Where(job =>
+            (
+                job.Status == AtomizerEntityJobStatus.Pending
+                && (job.VisibleAt == null || job.VisibleAt <= now)
+                && job.ScheduledAt <= now
+            ) || (job.Status == AtomizerEntityJobStatus.Processing && job.VisibleAt <= now)
+        );
+        var blockedJobs = queueJobs.Where(job =>
+            job.Status == AtomizerEntityJobStatus.Processing
+            || (job.Status == AtomizerEntityJobStatus.Pending && job.Attempts > 0)
+        );
 
-        if (_providerCache.Dialect is not null)
-        {
-            var sql = _providerCache.Dialect.GetDueJobs(queueKey, now, batchSize);
+        var orderedPartitionJobs = dueJobs
+            .OrderBy(job => job.SequenceNumber)
+            .ThenBy(job => job.ScheduledAt)
+            .ThenBy(job => job.CreatedAt);
+        var eligibleJobs = dueJobs
+            .Where(job =>
+                job.PartitionKey == null || !blockedJobs.Any(blocked => blocked.PartitionKey == job.PartitionKey)
+            )
+            .OrderBy(job =>
+                job.PartitionKey == null
+                    ? job.ScheduledAt
+                    : orderedPartitionJobs
+                        .Where(head => head.PartitionKey == job.PartitionKey)
+                        .Select(head => (DateTimeOffset?)head.ScheduledAt)
+                        .FirstOrDefault()
+            )
+            .ThenBy(job =>
+                job.PartitionKey == null
+                    ? job.CreatedAt
+                    : orderedPartitionJobs
+                        .Where(head => head.PartitionKey == job.PartitionKey)
+                        .Select(head => (DateTimeOffset?)head.CreatedAt)
+                        .FirstOrDefault()
+            )
+            .ThenBy(job => job.PartitionKey)
+            .ThenBy(job => job.SequenceNumber)
+            .ThenBy(job => job.ScheduledAt)
+            .ThenBy(job => job.Id);
 
-            var entities = await JobEntities.FromSqlInterpolated(sql).AsNoTracking().ToListAsync(cancellationToken);
+        var query = eligibleJobs.AsNoTracking().Take(batchSize);
+        if (_dbContext.Database.CurrentTransaction is not null)
+            query = query.ForUpdate(LockBehavior.SkipLocked);
 
-            return entities.Select(job => job.ToAtomizerJob()).ToList();
-        }
+        var entities = await query.ToListAsync(cancellationToken);
 
-        throw UnsupportedProviderException(_providerCache.ProviderName);
+        return entities.Select(job => job.ToAtomizerJob()).ToList();
     }
 
-    public async Task<int> ReleaseLeasedAsync(
+    public Task<int> ReleaseLeasedAsync(
         LeaseToken leaseToken,
         DateTimeOffset now,
         CancellationToken cancellationToken
-    )
-    {
-        if (_providerCache.Dialect is not null)
-        {
-            var sql = _providerCache.Dialect.ReleaseLeasedJobs(leaseToken, now);
-            var result = await _dbContext.Database.ExecuteSqlInterpolatedAsync(sql, cancellationToken);
-            return result;
-        }
-
-        throw UnsupportedProviderException(_providerCache.ProviderName);
-    }
+    ) =>
+        JobEntities
+            .Where(job => job.LeaseToken == leaseToken.Token && job.Status == AtomizerEntityJobStatus.Processing)
+            .ExecuteUpdateAsync(
+                setters =>
+                    setters
+                        .SetProperty(job => job.Status, AtomizerEntityJobStatus.Pending)
+                        .SetProperty(job => job.LeaseToken, (string?)null)
+                        .SetProperty(job => job.VisibleAt, (DateTimeOffset?)null)
+                        .SetProperty(job => job.UpdatedAt, now),
+                cancellationToken
+            );
 
     public async Task<Guid> UpsertScheduleAsync(AtomizerSchedule schedule, CancellationToken cancellationToken)
     {
         var entity = schedule.ToEntity();
+        var now = _clock.UtcNow;
+        var existingId = await ScheduleEntities
+            .Where(s => s.JobKey == entity.JobKey)
+            .Select(s => (Guid?)s.Id)
+            .SingleOrDefaultAsync(cancellationToken);
 
-        if (_providerCache.Dialect is not null)
+        if (existingId is null)
         {
-            var now = _clock.UtcNow;
-            var sql = _providerCache.Dialect.UpsertSchedule(schedule, now);
-            await _dbContext.Database.ExecuteSqlInterpolatedAsync(sql, cancellationToken);
-            return await ScheduleEntities
-                .Where(s => s.JobKey == entity.JobKey)
-                .Select(s => s.Id)
-                .FirstAsync(cancellationToken);
+            entity.UpdatedAt = now;
+            ScheduleEntities.Add(entity);
+            await _dbContext.SaveChangesAsync(cancellationToken);
+        }
+        else
+        {
+            await ScheduleEntities
+                .Where(s => s.Id == existingId.Value)
+                .ExecuteUpdateAsync(
+                    setters =>
+                        setters
+                            .SetProperty(s => s.QueueKey, entity.QueueKey)
+                            .SetProperty(s => s.PayloadType, entity.PayloadType)
+                            .SetProperty(s => s.Payload, entity.Payload)
+                            .SetProperty(s => s.Schedule, entity.Schedule)
+                            .SetProperty(s => s.TimeZone, entity.TimeZone)
+                            .SetProperty(s => s.MisfirePolicy, entity.MisfirePolicy)
+                            .SetProperty(s => s.MaxCatchUp, entity.MaxCatchUp)
+                            .SetProperty(s => s.PartitionKey, entity.PartitionKey)
+                            .SetProperty(s => s.RetryIntervals, entity.RetryIntervals)
+                            .SetProperty(s => s.UpdatedAt, now),
+                    cancellationToken
+                );
         }
 
-        throw UnsupportedProviderException(_providerCache.ProviderName);
+        return existingId ?? entity.Id;
     }
 
     public async Task<bool> DeleteScheduleAsync(JobKey jobKey, CancellationToken cancellationToken)
@@ -316,21 +369,16 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         CancellationToken cancellationToken
     )
     {
-        cancellationToken.ThrowIfCancellationRequested();
+        IQueryable<AtomizerScheduleEntity> query = ScheduleEntities
+            .AsNoTracking()
+            .Where(schedule => schedule.Enabled && schedule.NextRunAt <= now)
+            .OrderBy(schedule => schedule.NextRunAt)
+            .ThenBy(schedule => schedule.Id);
+        if (_dbContext.Database.CurrentTransaction is not null)
+            query = query.ForUpdate(LockBehavior.SkipLocked);
 
-        if (_providerCache.Dialect is not null)
-        {
-            var sql = _providerCache.Dialect.GetDueSchedules(now);
-
-            var entities = await ScheduleEntities
-                .FromSqlInterpolated(sql)
-                .AsNoTracking()
-                .ToListAsync(cancellationToken);
-
-            return entities.Select(s => s.ToAtomizerSchedule()).ToList();
-        }
-
-        throw UnsupportedProviderException(_providerCache.ProviderName);
+        var entities = await query.ToListAsync(cancellationToken);
+        return entities.Select(schedule => schedule.ToAtomizerSchedule()).ToList();
     }
 
     public async Task<PagedResult<AtomizerJob>> GetJobsAsync(JobQuery query, CancellationToken cancellationToken)
@@ -414,17 +462,23 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         return entity?.ToAtomizerJob();
     }
 
-    public async Task<int> DeleteExpiredJobsAsync(DateTimeOffset terminalBefore, CancellationToken cancellationToken)
+    public Task<int> DeleteExpiredJobsAsync(DateTimeOffset terminalBefore, CancellationToken cancellationToken) =>
+        JobEntities
+            .Where(job =>
+                (job.Status == AtomizerEntityJobStatus.Completed && (job.CompletedAt ?? job.UpdatedAt) < terminalBefore)
+                || (job.Status == AtomizerEntityJobStatus.Failed && (job.FailedAt ?? job.UpdatedAt) < terminalBefore)
+                || (job.Status == AtomizerEntityJobStatus.Cancelled && job.UpdatedAt < terminalBefore)
+            )
+            .ExecuteDeleteAsync(cancellationToken);
+
+    public async Task<AtomizerSchedule?> GetScheduleForUpdateAsync(Guid scheduleId, CancellationToken cancellationToken)
     {
-        cancellationToken.ThrowIfCancellationRequested();
-
-        if (_providerCache.Dialect is not null)
-        {
-            var sql = _providerCache.Dialect.DeleteExpiredJobs(terminalBefore);
-            return await _dbContext.Database.ExecuteSqlInterpolatedAsync(sql, cancellationToken);
-        }
-
-        throw UnsupportedProviderException(_providerCache.ProviderName);
+        var entity = await ScheduleEntities
+            .AsNoTracking()
+            .Where(schedule => schedule.Id == scheduleId)
+            .ForUpdate()
+            .SingleOrDefaultAsync(cancellationToken);
+        return entity?.ToAtomizerSchedule();
     }
 
     public async Task<IReadOnlyList<AtomizerSchedule>> GetSchedulesAsync(CancellationToken cancellationToken)
@@ -481,53 +535,59 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
             .ToList();
     }
 
-    public async Task<TResult> ExecuteInLeaseAsync<TResult>(
+    public Task<TResult> ExecuteInLeaseAsync<TResult>(
         QueueKey queue,
+        Func<CancellationToken, Task<TResult>> callback,
+        CancellationToken cancellationToken
+    ) => ExecuteInTransactionAsync(callback, cancellationToken);
+
+    public Task ExecuteInLeaseAsync(
+        QueueKey queue,
+        Func<CancellationToken, Task> callback,
+        CancellationToken cancellationToken
+    ) =>
+        ExecuteInLeaseAsync(
+            queue,
+            async ct =>
+            {
+                await callback(ct);
+                return ValueTuple.Create();
+            },
+            cancellationToken
+        );
+
+    public async Task<TResult> ExecuteInWriteLeaseAsync<TResult>(
+        QueueKey queue,
+        Func<CancellationToken, Task<TResult>> write,
+        CancellationToken cancellationToken
+    )
+    {
+        var key = ReferenceEquals(queue, QueueKey.Scheduler) ? SchedulerLeaseKey : PartitionSequenceLeaseKey;
+        await _dbContext.Database.OpenConnectionAsync(cancellationToken);
+        try
+        {
+            await using var lease = await _dbContext.Database.AcquireDistributedLockAsync(
+                key,
+                _options.LockTimeout,
+                cancellationToken
+            );
+            return await ExecuteInTransactionAsync(write, cancellationToken);
+        }
+        finally
+        {
+            await _dbContext.Database.CloseConnectionAsync();
+        }
+    }
+
+    private async Task<TResult> ExecuteInTransactionAsync<TResult>(
         Func<CancellationToken, Task<TResult>> callback,
         CancellationToken cancellationToken
     )
     {
-        await using var scope = await DatabaseTransactionLeasingScope.StartTransaction(
-            _dbContext,
-            _options.LockTimeout,
-            cancellationToken
-        );
-
-        if (!scope.Acquired)
-            return default!;
-
-        TResult result;
+        await using var scope = await DatabaseTransactionLeasingScope.StartTransaction(_dbContext, cancellationToken);
         try
         {
-            result = await callback(cancellationToken);
-        }
-        catch
-        {
-            scope.Abort();
-            throw;
-        }
-
-        return result;
-    }
-
-    public async Task ExecuteInLeaseAsync(
-        QueueKey queue,
-        Func<CancellationToken, Task> callback,
-        CancellationToken cancellationToken
-    )
-    {
-        await using var scope = await DatabaseTransactionLeasingScope.StartTransaction(
-            _dbContext,
-            _options.LockTimeout,
-            cancellationToken
-        );
-
-        if (!scope.Acquired)
-            return;
-
-        try
-        {
-            await callback(cancellationToken);
+            return await callback(cancellationToken);
         }
         catch
         {
@@ -535,10 +595,4 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
             throw;
         }
     }
-
-    private static NotSupportedException UnsupportedProviderException(string providerName) =>
-        new(
-            $"The current database provider '{providerName}' is not supported. "
-                + "Atomizer.EntityFrameworkCore supports SQL Server, PostgreSQL and MySQL."
-        );
 }

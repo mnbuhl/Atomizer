@@ -31,4 +31,6 @@ public class JobStorageOptions
     /// Gets or sets the lifetime of the job storage service.
     /// </summary>
     public ServiceLifetime JobStorageLifetime { get; set; }
+
+    internal Action<IServiceCollection>? ConfigureServices { get; init; }
 }

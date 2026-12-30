@@ -13,6 +13,7 @@ public sealed class QueueKey : ValueObject
     /// </summary>
     public static readonly QueueKey Default = new QueueKey("default");
     internal static readonly QueueKey Scheduler = new QueueKey("scheduler");
+    internal static readonly QueueKey PartitionSequences = new QueueKey("partition-sequences");
 
     /// <summary>
     /// Initializes a new <see cref="QueueKey"/> with the specified name.

@@ -10,15 +10,21 @@ namespace Atomizer.EntityFrameworkCore.Storage;
 internal sealed class DatabaseTransactionLeasingScope : IDisposable, IAsyncDisposable
 {
     private readonly IDbContextTransaction? _transaction;
+    private readonly CancellationToken _cancellationToken;
     private bool _aborted;
 
     /// <summary>
     /// Initializes a new <see cref="DatabaseTransactionLeasingScope"/> wrapping the specified transaction.
     /// </summary>
     /// <param name="transaction">The database transaction to wrap, or <see langword="null"/> if acquisition failed.</param>
-    public DatabaseTransactionLeasingScope(IDbContextTransaction? transaction)
+    /// <param name="cancellationToken">A token for committing the lease asynchronously.</param>
+    public DatabaseTransactionLeasingScope(
+        IDbContextTransaction? transaction,
+        CancellationToken cancellationToken = default
+    )
     {
         _transaction = transaction;
+        _cancellationToken = cancellationToken;
         Acquired = transaction != null;
     }
 
@@ -101,7 +107,7 @@ internal sealed class DatabaseTransactionLeasingScope : IDisposable, IAsyncDispo
         {
             if (_transaction != null)
             {
-                await _transaction.CommitAsync();
+                await _transaction.CommitAsync(_cancellationToken);
             }
         }
         catch
@@ -121,33 +127,12 @@ internal sealed class DatabaseTransactionLeasingScope : IDisposable, IAsyncDispo
         }
     }
 
-    /// <summary>
-    /// Begins a <see cref="System.Data.IsolationLevel.ReadCommitted"/> transaction on the given context,
-    /// returning a scope that wraps it. Returns a non-acquired scope if the transaction cannot be started.
-    /// </summary>
-    /// <typeparam name="TDbContext">The <see cref="DbContext"/> type.</typeparam>
-    /// <param name="dbContext">The database context on which to begin the transaction.</param>
-    /// <param name="timeout">Maximum time to wait for the transaction to start.</param>
-    /// <param name="cancellationToken">Cancellation token to cancel the operation.</param>
-    /// <returns>A <see cref="DatabaseTransactionLeasingScope"/> wrapping the started transaction.</returns>
-    public static async Task<DatabaseTransactionLeasingScope> StartTransaction<TDbContext>(
-        TDbContext dbContext,
-        TimeSpan timeout,
+    internal static async Task<DatabaseTransactionLeasingScope> StartTransaction(
+        DbContext dbContext,
         CancellationToken cancellationToken
-    )
-        where TDbContext : DbContext
-    {
-        try
-        {
-            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            cts.CancelAfter(timeout);
-            return new DatabaseTransactionLeasingScope(
-                await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cts.Token)
-            );
-        }
-        catch
-        {
-            return new DatabaseTransactionLeasingScope(null);
-        }
-    }
+    ) =>
+        new(
+            await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken),
+            cancellationToken
+        );
 }

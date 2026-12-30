@@ -100,7 +100,10 @@ public sealed class AtomizerClient : IAtomizerClient
         );
 
         using var scope = _serviceScopeFactory.CreateScope();
-        return await scope.Storage.UpsertScheduleAsync(atomizerSchedule, cancellation);
+        return await scope.Storage.ExecuteScheduleWriteAsync(
+            ct => scope.Storage.UpsertScheduleAsync(atomizerSchedule, ct),
+            cancellation
+        );
     }
 
     /// <inheritdoc/>
@@ -131,7 +134,10 @@ public sealed class AtomizerClient : IAtomizerClient
     public async Task<bool> DeleteRecurringAsync(JobKey name, CancellationToken cancellation = default)
     {
         using var scope = _serviceScopeFactory.CreateScope();
-        return await scope.Storage.DeleteScheduleAsync(name, cancellation);
+        return await scope.Storage.ExecuteScheduleWriteAsync(
+            ct => scope.Storage.DeleteScheduleAsync(name, ct),
+            cancellation
+        );
     }
 
     /// <inheritdoc/>
@@ -165,7 +171,7 @@ public sealed class AtomizerClient : IAtomizerClient
             cancellation
         );
 
-        var jobId = await storage.InsertAsync(job, cancellation);
+        var jobId = await storage.InsertWithLeaseAsync(job, cancellation);
         if (jobId != job.Id)
         {
             _logger.LogDebug(
@@ -255,7 +261,7 @@ public sealed class AtomizerClient : IAtomizerClient
         );
 
         using var scope = _serviceScopeFactory.CreateScope();
-        var jobId = await scope.Storage.InsertAsync(job, ct);
+        var jobId = await scope.Storage.InsertWithLeaseAsync(job, ct);
 
         _logger.LogDebug(
             "Enqueuing job {JobId} with payload type {PayloadType} to queue {QueueKey} at {ScheduledAt}",

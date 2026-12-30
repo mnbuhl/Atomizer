@@ -7,6 +7,7 @@ using Atomizer.Tests.Utilities;
 using Atomizer.Tests.Utilities.Stubs;
 using Atomizer.Tests.Utilities.TestJobs;
 using AwesomeAssertions;
+using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 
@@ -42,12 +43,13 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     {
         // Arrange
         var now = _clock.UtcNow;
+        var scheduledAt = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds()).AddMilliseconds(125);
         var job = AtomizerJob.Create(
             QueueKey.Default,
             typeof(WriteLineMessage),
             """{ "message": "Hello, World!" }""",
             now,
-            now
+            scheduledAt
         );
 
         // Act
@@ -58,6 +60,41 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         // Assert
         jobId.Should().NotBeEmpty();
         jobId.Should().Be(job.Id);
+        var persisted = await dbContext
+            .Set<AtomizerJobEntity>()
+            .AsNoTracking()
+            .SingleAsync(j => j.Id == jobId, TestContext.Current.CancellationToken);
+        persisted.ScheduledAt.Should().Be(scheduledAt);
+    }
+
+    [Fact]
+    public async Task InsertAsync_WhenInsertingFirstJobsConcurrently_ShouldAssignDistinctPartitionSequences()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var now = _clock.UtcNow;
+        var jobs = Enumerable
+            .Range(1, 4)
+            .Select(_ =>
+                AtomizerJob.Create(
+                    QueueKey.Default,
+                    typeof(WriteLineMessage),
+                    "{}",
+                    now,
+                    now,
+                    partitionKey: new PartitionKey("concurrent")
+                )
+            )
+            .ToArray();
+
+        await Task.WhenAll(
+            jobs.Select(async job =>
+            {
+                await using var context = _dbContextFactory();
+                await _storageFactory(context).InsertWithLeaseAsync(job, cancellationToken);
+            })
+        );
+
+        jobs.Select(job => job.SequenceNumber).Should().BeEquivalentTo(new long?[] { 1, 2, 3, 4 });
     }
 
     [Fact]
@@ -239,7 +276,7 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GetDueJobsAsync_WhenForUpdate_ShouldNotReturnSameJobs()
+    public async Task GetDueJobsAsync_WhenAnotherTransactionLocksAJob_ShouldReturnOnlyUnlockedJobs()
     {
         // Arrange
         var now = _clock.UtcNow;
@@ -270,26 +307,24 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         await storage1.InsertAsync(dueJob1, CancellationToken.None);
         await storage2.InsertAsync(dueJob2, CancellationToken.None);
 
-        dbContext1.ChangeTracker.Clear();
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var transaction = await dbContext1.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.ReadCommitted,
+            cancellationToken
+        );
+        await dbContext1
+            .Set<AtomizerJobEntity>()
+            .Where(job => job.Id == dueJob1.Id)
+            .ForUpdate(LockBehavior.SkipLocked)
+            .SingleAsync(cancellationToken);
 
-        await using var transaction1 = await dbContext1.Database.BeginTransactionAsync(
-            TestContext.Current.CancellationToken
+        var dueJobs = await storage2.ExecuteInLeaseAsync(
+            QueueKey.Default,
+            ct => storage2.GetDueJobsAsync(QueueKey.Default, now, 10, ct),
+            cancellationToken
         );
 
-        await using var transaction2 = await dbContext2.Database.BeginTransactionAsync(
-            TestContext.Current.CancellationToken
-        );
-
-        // Act
-        var dueJobsFirstFetch = await storage1.GetDueJobsAsync(QueueKey.Default, now, 10, CancellationToken.None);
-        var dueJobsSecondFetch = await storage2.GetDueJobsAsync(QueueKey.Default, now, 10, CancellationToken.None);
-
-        await transaction1.RollbackAsync(TestContext.Current.CancellationToken);
-        await transaction2.RollbackAsync(TestContext.Current.CancellationToken);
-
-        // Assert
-        dueJobsFirstFetch.Should().HaveCount(2);
-        dueJobsSecondFetch.Should().BeEmpty();
+        dueJobs.Should().ContainSingle().Which.Id.Should().Be(dueJob2.Id);
     }
 
     [Fact]
@@ -465,7 +500,7 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GetDueSchedules_WhenForUpdate_ShouldNotReturnSameSchedules()
+    public async Task GetDueSchedulesAsync_WhenAScheduleWriteHoldsARowLock_ShouldReturnOnlyUnlockedSchedules()
     {
         // Arrange
         var now = _clock.UtcNow;
@@ -497,29 +532,27 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         await using var dbContext2 = _dbContextFactory();
         var storage2 = _storageFactory(dbContext2);
 
-        await storage1.UpsertScheduleAsync(dueSchedule1, CancellationToken.None);
-        await storage2.UpsertScheduleAsync(dueSchedule2, CancellationToken.None);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var lockedScheduleId = await storage1.UpsertScheduleAsync(dueSchedule1, cancellationToken);
+        var unlockedScheduleId = await storage2.UpsertScheduleAsync(dueSchedule2, cancellationToken);
 
-        dbContext1.ChangeTracker.Clear();
+        var dueSchedules = await storage1.ExecuteInWriteLeaseAsync(
+            QueueKey.Scheduler,
+            async ct =>
+            {
+                var schedule = await storage1.GetScheduleForUpdateAsync(lockedScheduleId, ct);
+                schedule.Should().NotBeNull();
 
-        await using var transaction1 = await dbContext1.Database.BeginTransactionAsync(
-            TestContext.Current.CancellationToken
+                return await storage2.ExecuteInLeaseAsync(
+                    QueueKey.Scheduler,
+                    pollToken => storage2.GetDueSchedulesAsync(now, pollToken),
+                    ct
+                );
+            },
+            cancellationToken
         );
 
-        await using var transaction2 = await dbContext2.Database.BeginTransactionAsync(
-            TestContext.Current.CancellationToken
-        );
-
-        // Act
-        var dueSchedulesFirstFetch = await storage1.GetDueSchedulesAsync(now, CancellationToken.None);
-        var dueSchedulesSecondFetch = await storage2.GetDueSchedulesAsync(now, CancellationToken.None);
-
-        await transaction1.RollbackAsync(TestContext.Current.CancellationToken);
-        await transaction2.RollbackAsync(TestContext.Current.CancellationToken);
-
-        // Assert
-        dueSchedulesFirstFetch.Should().HaveCount(2);
-        dueSchedulesSecondFetch.Should().BeEmpty();
+        dueSchedules.Should().ContainSingle().Which.Id.Should().Be(unlockedScheduleId);
     }
 
     [Fact]
@@ -577,6 +610,44 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
 
         var map2 = () => updatedSchedule2.ToAtomizerSchedule();
         map2.Should().NotThrow();
+    }
+
+    [Fact]
+    public async Task UpsertScheduleAsync_WhenSameScheduleIsCreatedConcurrently_ShouldReturnOnePersistedId()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var key = new JobKey("concurrent-schedule");
+        var now = _clock.UtcNow;
+
+        var ids = await Task.WhenAll(
+            Enumerable
+                .Range(1, 4)
+                .Select(async version =>
+                {
+                    await using var context = _dbContextFactory();
+                    var schedule = AtomizerSchedule.Create(
+                        key,
+                        QueueKey.Default,
+                        typeof(WriteLineMessage),
+                        $"{{\"version\":{version}}}",
+                        Schedule.Every().Minute(),
+                        TimeZoneInfo.Utc,
+                        now
+                    );
+
+                    var storage = _storageFactory(context);
+                    return await storage.ExecuteScheduleWriteAsync(
+                        ct => storage.UpsertScheduleAsync(schedule, ct),
+                        cancellationToken
+                    );
+                })
+        );
+
+        await using var verification = _dbContextFactory();
+        var persisted = await verification
+            .Set<AtomizerScheduleEntity>()
+            .SingleAsync(schedule => schedule.JobKey == key.ToString(), cancellationToken);
+        ids.Should().OnlyContain(id => id == persisted.Id);
     }
 
     [Fact]
@@ -726,6 +797,11 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
 
         dbContext.ChangeTracker.Clear();
 
+        var originalState = await dbContext
+            .Set<AtomizerScheduleEntity>()
+            .AsNoTracking()
+            .SingleAsync(s => s.Id == schedule.Id, TestContext.Current.CancellationToken);
+
         var registration = AtomizerSchedule.Create(
             schedule.JobKey,
             QueueKey.Default,
@@ -747,8 +823,8 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         scheduleId.Should().Be(schedule.Id);
         updatedScheduleEntity.Should().NotBeNull();
         updatedScheduleEntity.Enabled.Should().BeFalse();
-        updatedScheduleEntity.NextRunAt.Should().BeCloseTo(now.AddHours(-1), TimeSpan.FromTicks(10));
-        updatedScheduleEntity.LastEnqueueAt.Should().BeCloseTo(now.AddHours(-2), TimeSpan.FromTicks(10));
+        updatedScheduleEntity.NextRunAt.Should().Be(originalState.NextRunAt);
+        updatedScheduleEntity.LastEnqueueAt.Should().Be(originalState.LastEnqueueAt);
         updatedScheduleEntity.Payload.Should().Be("""{ "message": "Updated Schedule" }""");
     }
 
@@ -892,3 +968,7 @@ public class MySqlStorageTestsExecutor(MySqlDatabaseFixture fixture)
 [Collection(nameof(SqlServerDatabaseFixture))]
 public class SqlServerStorageTestsExecutor(SqlServerDatabaseFixture fixture)
     : EntityFrameworkCoreStorageTests(fixture.CreateNewDbContext);
+
+[Collection(nameof(MySqlDatabaseFixture))]
+public class OracleMySqlStorageTestsExecutor(MySqlDatabaseFixture fixture)
+    : EntityFrameworkCoreStorageTests(fixture.CreateOracleDbContext);

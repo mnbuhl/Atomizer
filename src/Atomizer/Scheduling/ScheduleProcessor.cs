@@ -52,7 +52,7 @@ internal sealed class ScheduleProcessor : IScheduleProcessor
 
             try
             {
-                await storage.InsertAsync(job, execToken);
+                await storage.InsertWithLeaseAsync(job, execToken);
             }
             catch (Exception ex)
             {

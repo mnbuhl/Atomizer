@@ -13,15 +13,15 @@ public class SqlServerDatabaseFixture
     public SqlServerDatabaseFixture()
         : base(new MsSqlBuilder().WithImage("mcr.microsoft.com/mssql/azure-sql-db-server:latest").Build()) { }
 
-    protected override SqlServerDbContext ConfigureDbContext()
+    protected override void ConfigureProvider(DbContextOptionsBuilder options)
     {
-        var optionsBuilder = new DbContextOptionsBuilder<SqlServerDbContext>();
         var connectionString = new SqlConnectionStringBuilder(DatabaseContainer.GetConnectionString())
         {
             InitialCatalog = "atomizer",
         };
-        optionsBuilder.UseSqlServer(connectionString.ConnectionString);
-
-        return new SqlServerDbContext(optionsBuilder.Options, "Atomizer");
+        options.UseSqlServer(connectionString.ConnectionString);
     }
+
+    protected override SqlServerDbContext CreateDbContext(DbContextOptions<SqlServerDbContext> options) =>
+        new(options, "Atomizer");
 }

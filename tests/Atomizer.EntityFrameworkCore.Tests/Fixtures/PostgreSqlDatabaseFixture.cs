@@ -20,11 +20,11 @@ public class PostgreSqlDatabaseFixture
                 .Build()
         ) { }
 
-    protected override PostgresDbContext ConfigureDbContext()
+    protected override void ConfigureProvider(DbContextOptionsBuilder options)
     {
-        var optionsBuilder = new DbContextOptionsBuilder<PostgresDbContext>();
-        optionsBuilder.UseNpgsql(DatabaseContainer.GetConnectionString());
-
-        return new PostgresDbContext(optionsBuilder.Options, "Atomizer");
+        options.UseNpgsql(DatabaseContainer.GetConnectionString());
     }
+
+    protected override PostgresDbContext CreateDbContext(DbContextOptions<PostgresDbContext> options) =>
+        new(options, "Atomizer");
 }
