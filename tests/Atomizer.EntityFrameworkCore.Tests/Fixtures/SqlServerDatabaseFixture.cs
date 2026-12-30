@@ -11,14 +11,7 @@ public class SqlServerDatabaseFixture
         ICollectionFixture<SqlServerDatabaseFixture>
 {
     public SqlServerDatabaseFixture()
-        : base(
-            new MsSqlBuilder()
-                .WithImage(
-                    Environment.GetEnvironmentVariable("ATOMIZER_SQL_SERVER_TEST_IMAGE")
-                        ?? "mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04"
-                )
-                .Build()
-        ) { }
+        : base(new MsSqlBuilder().WithImage("mcr.microsoft.com/mssql/azure-sql-db-server:latest").Build()) { }
 
     protected override SqlServerDbContext ConfigureDbContext()
     {

@@ -103,13 +103,7 @@ public sealed class MySqlFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 public sealed class SqlServerFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 {
     public SqlServerFlowTestDriver()
-        : base(
-            new MsSqlBuilder(
-                Environment.GetEnvironmentVariable("ATOMIZER_SQL_SERVER_TEST_IMAGE")
-                    ?? "mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04"
-            ).Build(),
-            "Atomizer"
-        ) { }
+        : base(new MsSqlBuilder("mcr.microsoft.com/mssql/azure-sql-db-server:latest").Build(), "Atomizer") { }
 
     public override string Name => "SQL Server";
 

@@ -318,11 +318,7 @@ Do not put long-lived shared secrets in `Client.RequestHeaders`; those values ar
 
 ## Contributing
 
-The local Compose stack uses the Azure SQL Database preview container, which runs on ARM64. To use the same image for the SQL integration and flow tests on Apple Silicon, set the test image before running the suite.
-
-```bash
-ATOMIZER_SQL_SERVER_TEST_IMAGE=mcr.microsoft.com/mssql/azure-sql-db-server:latest dotnet test
-```
+Local Compose and the SQL integration and flow tests use the Azure SQL Database container.
 
 1. Fork the repository.
 2. Create a new branch (feature/xyz).
