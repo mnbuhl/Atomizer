@@ -12,7 +12,7 @@ namespace Atomizer.EntityFrameworkCore.Tests.Storage;
 public sealed class EntityFrameworkCoreStorageProviderTests
 {
     [Fact]
-    public void Constructor_WhenLockingIsMissing_ShouldFailFast()
+    public void Constructor_WhenDatabaseProviderIsUnsupported_ShouldFailFast()
     {
         var options = new DbContextOptionsBuilder<UnsupportedProviderDbContext>()
             .UseSqlite("Data Source=:memory:")
@@ -28,12 +28,7 @@ public sealed class EntityFrameworkCoreStorageProviderTests
                 Substitute.For<IAtomizerClock>()
             );
 
-        act.Should().Throw<InvalidOperationException>().WithMessage("*UseLocking()*");
-        var configureLocking = () => new DbContextOptionsBuilder().UseSqlite("Data Source=:memory:").UseLocking();
-        configureLocking
-            .Should()
-            .Throw<LockingConfigurationException>()
-            .WithMessage("*Microsoft.EntityFrameworkCore.Sqlite*");
+        act.Should().Throw<LockingConfigurationException>().WithMessage("*Microsoft.EntityFrameworkCore.Sqlite*");
     }
 
     public sealed class UnsupportedProviderDbContext(DbContextOptions<UnsupportedProviderDbContext> options)

@@ -75,7 +75,8 @@ public sealed class DatabaseTransactionLeasingScopeTests
     {
         // Arrange
         var tx = Substitute.For<IDbContextTransaction>();
-        var scope = new DatabaseTransactionLeasingScope(tx);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var scope = new DatabaseTransactionLeasingScope(tx, cancellationToken);
 
         // Act
         await scope.DisposeAsync();
@@ -83,10 +84,10 @@ public sealed class DatabaseTransactionLeasingScopeTests
         // Assert
         Received.InOrder(async void () =>
         {
-            await tx.CommitAsync();
+            await tx.CommitAsync(cancellationToken);
             await tx.DisposeAsync();
         });
-        await tx.DidNotReceive().RollbackAsync(TestContext.Current.CancellationToken);
+        await tx.DidNotReceive().RollbackAsync(Arg.Any<CancellationToken>());
     }
 
     [Fact]

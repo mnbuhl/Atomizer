@@ -1,5 +1,4 @@
 ﻿using Atomizer.EntityFrameworkCore.Tests.TestSetup.SqlServer;
-using EntityFrameworkCore.Locking;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.MsSql;
@@ -23,6 +22,6 @@ public class SqlServerDatabaseFixture
         };
         optionsBuilder.UseSqlServer(connectionString.ConnectionString);
 
-        return new SqlServerDbContext(optionsBuilder.UseLocking().Options, "Atomizer");
+        return new SqlServerDbContext(optionsBuilder.Options, "Atomizer");
     }
 }

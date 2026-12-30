@@ -34,20 +34,7 @@ The dashboard gives teams a focused operational view of Atomizer: inspect queue 
 
 `Atomizer` and `Atomizer.Redis` support .NET Standard 2.0 and .NET 10 or later. `Atomizer.Dashboard` and `Atomizer.EntityFrameworkCore` require .NET 10 or later. All four NuGet packages share the same release version.
 
-`Atomizer.EntityFrameworkCore` requires EF Core 10. Configure the database provider on the storage context, then call `UseLocking()` from the `EntityFrameworkCore.Locking` namespace. For MySQL, use `UseMySql` with `Microting.EntityFrameworkCore.MySql` or `UseMySQL` with Oracle's `MySql.EntityFrameworkCore`. Use Microting for MariaDB.
-
-Oracle's MySQL provider needs a UTC `DateTime` conversion to preserve fractional seconds when reading timestamps. Configure the storage context like this and use `datetime(6)` columns for its timestamps.
-
-```csharp
-protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
-{
-    configurationBuilder.Properties<DateTimeOffset>()
-        .HaveConversion<UtcDateTimeOffsetConverter>()
-        .HavePrecision(6);
-}
-```
-
-When upgrading from a version that uses provider-specific SQL, stop the old Atomizer instances before starting the new ones. Schedule upserts and partitioned inserts use a new coordination protocol.
+`Atomizer.EntityFrameworkCore` requires EF Core 10. See [Compatibility](COMPATIBILITY.md) for provider setup and upgrade guidance.
 
 ## Quick Start
 Get up and running in minutes:

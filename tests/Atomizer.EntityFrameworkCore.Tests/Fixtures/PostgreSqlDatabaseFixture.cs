@@ -1,6 +1,5 @@
 ﻿using Atomizer.EntityFrameworkCore.Tests.TestSetup.Postgres;
 using DotNet.Testcontainers.Builders;
-using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.PostgreSql;
 
@@ -26,6 +25,6 @@ public class PostgreSqlDatabaseFixture
         var optionsBuilder = new DbContextOptionsBuilder<PostgresDbContext>();
         optionsBuilder.UseNpgsql(DatabaseContainer.GetConnectionString());
 
-        return new PostgresDbContext(optionsBuilder.UseLocking().Options, "Atomizer");
+        return new PostgresDbContext(optionsBuilder.Options, "Atomizer");
     }
 }

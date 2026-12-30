@@ -2,7 +2,6 @@ using Atomizer.EntityFrameworkCore;
 using Atomizer.EntityFrameworkCore.Entities;
 using Atomizer.FlowTests.Infrastructure;
 using DotNet.Testcontainers.Containers;
-using EntityFrameworkCore.Locking;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -81,7 +80,7 @@ public sealed class PostgreSqlFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 
     protected override void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder)
     {
-        optionsBuilder.UseNpgsql(ConnectionString).UseLocking();
+        optionsBuilder.UseNpgsql(ConnectionString);
     }
 }
 
@@ -97,7 +96,7 @@ public sealed class MySqlFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 
     protected override void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder)
     {
-        optionsBuilder.UseMySql(ConnectionString, ServerVersion.AutoDetect(ConnectionString)).UseLocking();
+        optionsBuilder.UseMySql(ConnectionString, ServerVersion.AutoDetect(ConnectionString));
     }
 }
 
@@ -111,7 +110,7 @@ public sealed class SqlServerFlowTestDriver : EntityFrameworkCoreFlowTestDriver
     protected override void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder)
     {
         var connectionString = new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = "atomizer" };
-        optionsBuilder.UseSqlServer(connectionString.ConnectionString).UseLocking();
+        optionsBuilder.UseSqlServer(connectionString.ConnectionString);
     }
 }
 
