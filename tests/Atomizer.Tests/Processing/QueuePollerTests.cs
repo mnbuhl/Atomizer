@@ -18,6 +18,7 @@ namespace Atomizer.Tests.Processing
         private readonly QueuePoller _sut;
         private readonly QueueOptions _queueOptions;
         private readonly LeaseToken _leaseToken = new LeaseToken("instance:*:default:*:lease");
+        private readonly InFlightJobs _inFlightJobs = new InFlightJobs();
         private readonly DateTimeOffset _now = DateTimeOffset.UtcNow;
 
         private static TimeSpan Timeout => TimeSpan.FromSeconds(2);
@@ -207,6 +208,49 @@ namespace Atomizer.Tests.Processing
         }
 
         [Fact]
+        public async Task RunAsync_WhenDueJobIsStillInFlight_ShouldNotLeaseItAgain()
+        {
+            // Arrange
+            var channel = Channel.CreateUnbounded<JobBatch>();
+            var running = CreateUnpartitionedJob("running");
+            var waiting = CreateUnpartitionedJob("waiting");
+            _inFlightJobs.Add(new[] { running });
+            _storage
+                .GetDueJobsAsync(_queueOptions.QueueKey, _now, _queueOptions.BatchSize, Arg.Any<CancellationToken>())
+                .Returns(new List<AtomizerJob> { running, waiting });
+
+            // Act
+            var batches = await RunPollerUntilBatchesAsync(channel, expectedBatchCount: 1);
+
+            // Assert
+            batches.Single().FirstJob.Should().Be(waiting);
+            channel.Reader.TryRead(out _).Should().BeFalse();
+            running.Status.Should().Be(AtomizerJobStatus.Pending);
+            _inFlightJobs.Snapshot().Should().BeEquivalentTo(new[] { running.Id, waiting.Id });
+        }
+
+        [Fact]
+        public async Task RunAsync_WhenChannelIsClosed_ShouldStopTrackingLeasedJobs()
+        {
+            // Arrange
+            var channel = Channel.CreateUnbounded<JobBatch>();
+            channel.Writer.Complete();
+            _storage
+                .GetDueJobsAsync(_queueOptions.QueueKey, _now, _queueOptions.BatchSize, Arg.Any<CancellationToken>())
+                .Returns(new List<AtomizerJob> { CreateUnpartitionedJob("payload") });
+            using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+
+            // Act
+            await _sut.RunAsync(_queueOptions, _leaseToken, _inFlightJobs, channel, cts.Token);
+
+            // Assert
+            _logger
+                .Received()
+                .LogError(Arg.Any<Exception>(), Arg.Is<string>(s => s.StartsWith("Error writing leased job batch")));
+            _inFlightJobs.Snapshot().Should().BeEmpty();
+        }
+
+        [Fact]
         public async Task RunAsync_WhenNoJobsLeased_ShouldLogNoJobs()
         {
             // Arrange
@@ -230,7 +274,7 @@ namespace Atomizer.Tests.Processing
                 .Returns(new List<AtomizerJob>());
 
             // Act
-            var runTask = _sut.RunAsync(_queueOptions, _leaseToken, channel, cts.Token);
+            var runTask = _sut.RunAsync(_queueOptions, _leaseToken, _inFlightJobs, channel, cts.Token);
             (await WaitOrTimeout(runTask, Timeout)).Should().BeTrue();
 
             // Assert
@@ -247,7 +291,7 @@ namespace Atomizer.Tests.Processing
             cts.CancelAfter(100);
 
             // Act
-            await _sut.RunAsync(_queueOptions, _leaseToken, channel, cts.Token);
+            await _sut.RunAsync(_queueOptions, _leaseToken, _inFlightJobs, channel, cts.Token);
 
             // Assert
             _logger
@@ -264,7 +308,7 @@ namespace Atomizer.Tests.Processing
             cts.CancelAfter(10); // cancel during delay
 
             // Act
-            var act = async () => await _sut.RunAsync(_queueOptions, _leaseToken, channel, cts.Token);
+            var act = async () => await _sut.RunAsync(_queueOptions, _leaseToken, _inFlightJobs, channel, cts.Token);
 
             // Assert
             // Should exit without throwing
@@ -313,7 +357,7 @@ namespace Atomizer.Tests.Processing
         private async Task<List<JobBatch>> RunPollerUntilBatchesAsync(Channel<JobBatch> channel, int expectedBatchCount)
         {
             using var cts = new CancellationTokenSource();
-            var runTask = _sut.RunAsync(_queueOptions, _leaseToken, channel, cts.Token);
+            var runTask = _sut.RunAsync(_queueOptions, _leaseToken, _inFlightJobs, channel, cts.Token);
 
             try
             {

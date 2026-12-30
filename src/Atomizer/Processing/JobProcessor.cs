@@ -31,7 +31,7 @@ internal sealed class JobProcessor : IJobProcessor
 
     public async Task ProcessAsync(AtomizerJob job, CancellationToken ct)
     {
-        var now = _clock.UtcNow;
+        var startedAt = _clock.UtcNow;
 
         try
         {
@@ -46,7 +46,8 @@ internal sealed class JobProcessor : IJobProcessor
 
             await _dispatcher.DispatchAsync(job, ct);
 
-            job.MarkAsCompleted(now);
+            var completedAt = _clock.UtcNow;
+            job.MarkAsCompleted(completedAt);
 
             using var scope = _serviceScopeFactory.CreateScope();
             var storage = scope.Storage;
@@ -56,7 +57,7 @@ internal sealed class JobProcessor : IJobProcessor
             _logger.LogInformation(
                 "Job {JobId} succeeded in {Ms}ms on '{Queue}'",
                 job.Id,
-                (int)(_clock.UtcNow - now).TotalMilliseconds,
+                (int)(completedAt - startedAt).TotalMilliseconds,
                 job.QueueKey
             );
         }

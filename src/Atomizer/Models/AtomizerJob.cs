@@ -7,6 +7,9 @@ namespace Atomizer;
 /// </summary>
 public class AtomizerJob : Model
 {
+    // In-memory storage shares this instance with the worker, so a renewal can race with the job finishing.
+    private readonly object _leaseSync = new object();
+
     /// <summary>
     /// Gets or sets the queue this job belongs to.
     /// </summary>
@@ -168,15 +171,40 @@ public class AtomizerJob : Model
     /// <param name="visibilityTimeout">How long the job remains invisible to other workers.</param>
     public void Lease(LeaseToken leaseToken, DateTimeOffset now, TimeSpan visibilityTimeout)
     {
-        if (Status != AtomizerJobStatus.Pending)
+        lock (_leaseSync)
         {
-            throw new InvalidOperationException("Job must be in Pending status to lease.");
-        }
+            if (Status != AtomizerJobStatus.Pending)
+            {
+                throw new InvalidOperationException("Job must be in Pending status to lease.");
+            }
 
-        LeaseToken = leaseToken;
-        VisibleAt = now.Add(visibilityTimeout);
-        Status = AtomizerJobStatus.Processing;
-        UpdatedAt = now;
+            LeaseToken = leaseToken;
+            VisibleAt = now.Add(visibilityTimeout);
+            Status = AtomizerJobStatus.Processing;
+            UpdatedAt = now;
+        }
+    }
+
+    /// <summary>
+    /// Extends the lease when the job is still <see cref="AtomizerJobStatus.Processing"/> under the supplied token.
+    /// </summary>
+    /// <param name="leaseToken">The lease token identifying the owning worker.</param>
+    /// <param name="now">The current UTC time.</param>
+    /// <param name="visibilityTimeout">How long, counted from <paramref name="now"/>, the job remains invisible.</param>
+    /// <returns><see langword="true"/> when the lease was extended; otherwise <see langword="false"/>.</returns>
+    public bool TryRenewLease(LeaseToken leaseToken, DateTimeOffset now, TimeSpan visibilityTimeout)
+    {
+        lock (_leaseSync)
+        {
+            if (Status != AtomizerJobStatus.Processing || LeaseToken?.Token != leaseToken.Token)
+            {
+                return false;
+            }
+
+            VisibleAt = now.Add(visibilityTimeout);
+            UpdatedAt = now;
+            return true;
+        }
     }
 
     /// <summary>
@@ -185,15 +213,18 @@ public class AtomizerJob : Model
     /// <param name="now">The current UTC time.</param>
     public void Release(DateTimeOffset now)
     {
-        if (Status != AtomizerJobStatus.Processing)
+        lock (_leaseSync)
         {
-            throw new InvalidOperationException("Job must be in Processing status to release.");
-        }
+            if (Status != AtomizerJobStatus.Processing)
+            {
+                throw new InvalidOperationException("Job must be in Processing status to release.");
+            }
 
-        LeaseToken = null;
-        VisibleAt = null;
-        Status = AtomizerJobStatus.Pending;
-        UpdatedAt = now;
+            LeaseToken = null;
+            VisibleAt = null;
+            Status = AtomizerJobStatus.Pending;
+            UpdatedAt = now;
+        }
     }
 
     /// <summary>
@@ -215,16 +246,19 @@ public class AtomizerJob : Model
     /// <param name="completedAt">The UTC time the job completed.</param>
     public void MarkAsCompleted(DateTimeOffset completedAt)
     {
-        if (Status != AtomizerJobStatus.Processing)
+        lock (_leaseSync)
         {
-            throw new InvalidOperationException("Job must be in Processing status to mark as completed.");
-        }
+            if (Status != AtomizerJobStatus.Processing)
+            {
+                throw new InvalidOperationException("Job must be in Processing status to mark as completed.");
+            }
 
-        CompletedAt = completedAt;
-        UpdatedAt = completedAt;
-        Status = AtomizerJobStatus.Completed;
-        LeaseToken = null;
-        VisibleAt = null;
+            CompletedAt = completedAt;
+            UpdatedAt = completedAt;
+            Status = AtomizerJobStatus.Completed;
+            LeaseToken = null;
+            VisibleAt = null;
+        }
     }
 
     /// <summary>
@@ -233,16 +267,19 @@ public class AtomizerJob : Model
     /// <param name="failedAt">The UTC time the job was permanently failed.</param>
     public void MarkAsFailed(DateTimeOffset failedAt)
     {
-        if (Status != AtomizerJobStatus.Processing)
+        lock (_leaseSync)
         {
-            throw new InvalidOperationException("Job must be in Processing status to mark as failed.");
-        }
+            if (Status != AtomizerJobStatus.Processing)
+            {
+                throw new InvalidOperationException("Job must be in Processing status to mark as failed.");
+            }
 
-        FailedAt = failedAt;
-        UpdatedAt = failedAt;
-        Status = AtomizerJobStatus.Failed;
-        LeaseToken = null;
-        VisibleAt = null;
+            FailedAt = failedAt;
+            UpdatedAt = failedAt;
+            Status = AtomizerJobStatus.Failed;
+            LeaseToken = null;
+            VisibleAt = null;
+        }
     }
 
     /// <summary>
@@ -252,10 +289,13 @@ public class AtomizerJob : Model
     /// <param name="now">The current UTC time used to set <see cref="AtomizerJob.UpdatedAt"/>.</param>
     public void Reschedule(DateTimeOffset nextVisibleAt, DateTimeOffset now)
     {
-        VisibleAt = nextVisibleAt;
-        Status = AtomizerJobStatus.Pending;
-        UpdatedAt = now;
-        LeaseToken = null;
+        lock (_leaseSync)
+        {
+            VisibleAt = nextVisibleAt;
+            Status = AtomizerJobStatus.Pending;
+            UpdatedAt = now;
+            LeaseToken = null;
+        }
     }
 
     /// <summary>

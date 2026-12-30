@@ -7,7 +7,13 @@ namespace Atomizer.Processing;
 
 internal interface IQueuePoller
 {
-    Task RunAsync(QueueOptions queue, LeaseToken leaseToken, Channel<JobBatch> channel, CancellationToken ct);
+    Task RunAsync(
+        QueueOptions queue,
+        LeaseToken leaseToken,
+        InFlightJobs inFlightJobs,
+        Channel<JobBatch> channel,
+        CancellationToken ct
+    );
 }
 
 internal class QueuePoller : IQueuePoller
@@ -34,6 +40,7 @@ internal class QueuePoller : IQueuePoller
     public async Task RunAsync(
         QueueOptions queue,
         LeaseToken leaseToken,
+        InFlightJobs inFlightJobs,
         Channel<JobBatch> channel,
         CancellationToken ct
     )
@@ -60,7 +67,16 @@ internal class QueuePoller : IQueuePoller
                             queue.QueueKey,
                             async innerCt =>
                             {
-                                var jobs = await storage.GetDueJobsAsync(queue.QueueKey, now, queue.BatchSize, innerCt);
+                                var dueJobs = await storage.GetDueJobsAsync(
+                                    queue.QueueKey,
+                                    now,
+                                    queue.BatchSize,
+                                    innerCt
+                                );
+
+                                // A job this pump still holds is only due because its lease was lost, for example
+                                // during a storage outage. Leasing it again would run it alongside itself.
+                                var jobs = dueJobs.Where(job => !inFlightJobs.Contains(job.Id)).ToList();
                                 var acquired = new List<AtomizerJob>();
 
                                 if (jobs.Count > 0)
@@ -107,6 +123,8 @@ internal class QueuePoller : IQueuePoller
 
             if (leasedJobs.Count > 0)
             {
+                inFlightJobs.Add(leasedJobs);
+
                 var batches = CreateBatches(leasedJobs);
                 foreach (var batch in batches)
                 {
@@ -116,6 +134,9 @@ internal class QueuePoller : IQueuePoller
                     }
                     catch (Exception ex)
                     {
+                        // Stop renewing the lease so that the jobs become visible again.
+                        inFlightJobs.Remove(batch.Jobs);
+
                         _logger.LogError(
                             ex,
                             "Error writing leased job batch starting with {JobId} to channel for queue '{Queue}'. Will be retried after visibility timeout",

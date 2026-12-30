@@ -338,6 +338,88 @@ public abstract class AtomizerStorageContractTests : IAsyncLifetime
     }
 
     // ------------------------------------------------------------------
+    // RenewLeasesAsync
+    // ------------------------------------------------------------------
+
+    /// <summary>
+    /// A renewed lease hides the job past its original expiry, and lapses again when renewals stop.
+    /// </summary>
+    [Fact]
+    public async Task RenewLeasesAsync_WhenLeaseIsHeld_ShouldHideJobUntilRenewedLeaseExpires()
+    {
+        var leaseToken = FakeDataFactory.LeaseToken();
+        var renewed = await InsertLeasedJobAsync(leaseToken);
+        var notRenewed = await InsertLeasedJobAsync(leaseToken);
+
+        var count = await _sut.RenewLeasesAsync(
+            leaseToken,
+            [renewed.Id],
+            _now.AddMinutes(5),
+            TimeSpan.FromMinutes(10),
+            CancellationToken.None
+        );
+
+        count.Should().Be(1);
+        var afterOriginalExpiry = await _sut.GetDueJobsAsync(
+            QueueKey.Default,
+            _now.AddMinutes(11),
+            batchSize: 10,
+            CancellationToken.None
+        );
+        afterOriginalExpiry.Should().ContainSingle().Which.Id.Should().Be(notRenewed.Id);
+
+        var afterRenewedExpiry = await _sut.GetDueJobsAsync(
+            QueueKey.Default,
+            _now.AddMinutes(16),
+            batchSize: 10,
+            CancellationToken.None
+        );
+        afterRenewedExpiry.Select(j => j.Id).Should().BeEquivalentTo([renewed.Id, notRenewed.Id]);
+    }
+
+    /// <summary>
+    /// A consumer cannot renew a lease that now belongs to another consumer, or a job that already finished.
+    /// </summary>
+    [Fact]
+    public async Task RenewLeasesAsync_WhenLeaseIsNoLongerHeld_ShouldLeaveJobsUnchanged()
+    {
+        var leaseToken = FakeDataFactory.LeaseToken();
+        var takenOver = await InsertLeasedJobAsync(new LeaseToken($"other:*:default:*:{Guid.NewGuid():N}"));
+        var completed = await InsertLeasedJobAsync(leaseToken);
+        completed.MarkAsCompleted(_now);
+        await _sut.UpdateJobsAsync([completed], CancellationToken.None);
+
+        var count = await _sut.RenewLeasesAsync(
+            leaseToken,
+            [takenOver.Id, completed.Id],
+            _now.AddMinutes(5),
+            TimeSpan.FromMinutes(10),
+            CancellationToken.None
+        );
+
+        count.Should().Be(0);
+        var due = await _sut.GetDueJobsAsync(
+            QueueKey.Default,
+            _now.AddMinutes(11),
+            batchSize: 10,
+            CancellationToken.None
+        );
+        due.Should().ContainSingle().Which.Id.Should().Be(takenOver.Id);
+        var stored = await _sut.GetJobByIdAsync(completed.Id, CancellationToken.None);
+        stored!.Status.Should().Be(AtomizerJobStatus.Completed);
+        stored.VisibleAt.Should().BeNull();
+    }
+
+    private async Task<AtomizerJob> InsertLeasedJobAsync(LeaseToken leaseToken)
+    {
+        var job = CreateJob();
+        await _sut.InsertAsync(job, CancellationToken.None);
+        job.Lease(leaseToken, _now, TimeSpan.FromMinutes(10));
+        await _sut.UpdateJobsAsync([job], CancellationToken.None);
+        return job;
+    }
+
+    // ------------------------------------------------------------------
     // ReleaseLeasedAsync: partition unblocking
     // ------------------------------------------------------------------
 

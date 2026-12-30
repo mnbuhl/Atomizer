@@ -9,3 +9,5 @@ internal sealed record EventuallySuccessfulFlowPayload(string Key, int FailuresB
 internal sealed record MissingHandlerPayload(string Key);
 
 internal sealed record StopAndResumeFlowPayload(string Key);
+
+internal sealed record LongRunningFlowPayload(string Key, TimeSpan Duration);

@@ -53,6 +53,27 @@ public interface IAtomizerStorage
     );
 
     /// <summary>
+    /// Extends the leases of jobs that are still being processed, so that they stay invisible to other consumers.
+    /// </summary>
+    /// <param name="leaseToken">The lease token representing the consumer that holds the jobs.</param>
+    /// <param name="jobIds">The identifiers of the jobs whose leases to extend.</param>
+    /// <param name="now">The current date and time in UTC.</param>
+    /// <param name="visibilityTimeout">How long, counted from <paramref name="now"/>, the jobs remain invisible.</param>
+    /// <param name="cancellationToken">Cancellation token to cancel the operation.</param>
+    /// <returns>The number of leases extended.</returns>
+    /// <remarks>
+    /// Implementations must atomically skip jobs that are no longer <see cref="AtomizerJobStatus.Processing"/> under
+    /// <paramref name="leaseToken"/>, and must not change anything but the visibility and update timestamps.
+    /// </remarks>
+    Task<int> RenewLeasesAsync(
+        LeaseToken leaseToken,
+        IReadOnlyCollection<Guid> jobIds,
+        DateTimeOffset now,
+        TimeSpan visibilityTimeout,
+        CancellationToken cancellationToken
+    );
+
+    /// <summary>
     /// Releases all jobs leased with the specified lease token, making them available for leasing again.
     /// The storage will mark these jobs as "Pending" and clear their visibility timeout as well as LeaseToken.
     /// </summary>

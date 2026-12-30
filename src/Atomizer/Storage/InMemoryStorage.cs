@@ -229,6 +229,24 @@ public sealed class InMemoryStorage : IAtomizerStorage
     }
 
     /// <inheritdoc/>
+    public Task<int> RenewLeasesAsync(
+        LeaseToken leaseToken,
+        IReadOnlyCollection<Guid> jobIds,
+        DateTimeOffset now,
+        TimeSpan visibilityTimeout,
+        CancellationToken cancellationToken
+    )
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var renewed = jobIds.Count(id =>
+            _jobs.TryGetValue(id, out var job) && job.TryRenewLease(leaseToken, now, visibilityTimeout)
+        );
+
+        return Task.FromResult(renewed);
+    }
+
+    /// <inheritdoc/>
     public Task<int> ReleaseLeasedAsync(LeaseToken leaseToken, DateTimeOffset now, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();

@@ -52,6 +52,27 @@ public class JobProcessorTests
     }
 
     [Fact]
+    public async Task ProcessAsync_WhenJobTakesTime_ShouldRecordFinishTimeAsCompletedAt()
+    {
+        // Arrange
+        var finishedAt = _now.AddSeconds(8);
+        _dispatcher
+            .DispatchAsync(Arg.Any<AtomizerJob>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                _clock.UtcNow.Returns(finishedAt);
+                return Task.CompletedTask;
+            });
+
+        // Act
+        await _sut.ProcessAsync(_job, CancellationToken.None);
+
+        // Assert
+        _job.CompletedAt.Should().Be(finishedAt);
+        _job.UpdatedAt.Should().Be(finishedAt);
+    }
+
+    [Fact]
     public async Task ProcessAsync_WhenOperationCanceled_ShouldLogWarning()
     {
         // Arrange

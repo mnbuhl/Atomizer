@@ -7,7 +7,12 @@ namespace Atomizer.Processing;
 
 internal interface IJobWorker
 {
-    Task RunAsync(ChannelReader<JobBatch> reader, CancellationToken ioToken, CancellationToken executionToken);
+    Task RunAsync(
+        ChannelReader<JobBatch> reader,
+        InFlightJobs inFlightJobs,
+        CancellationToken ioToken,
+        CancellationToken executionToken
+    );
 }
 
 internal sealed class JobWorker : IJobWorker
@@ -38,6 +43,7 @@ internal sealed class JobWorker : IJobWorker
 
     public async Task RunAsync(
         ChannelReader<JobBatch> reader,
+        InFlightJobs inFlightJobs,
         CancellationToken ioToken,
         CancellationToken executionToken
     )
@@ -67,14 +73,17 @@ internal sealed class JobWorker : IJobWorker
                         _workerId
                     );
 
-                    reader.TryRead(out _); // clear the faulted read
+                    // Clear the faulted read, and let the leases of a skipped batch expire so that it is retried
+                    if (reader.TryRead(out var skipped))
+                        inFlightJobs.Remove(skipped.Jobs);
+
                     _readRetries = 0;
                 }
                 continue;
             }
             _readRetries = 0; // reset retries on successful read
 
-            var shouldContinue = await ProcessBatchAsync(batch, executionToken);
+            var shouldContinue = await ProcessBatchAsync(batch, inFlightJobs, executionToken);
             if (!shouldContinue)
                 break;
         }
@@ -82,7 +91,11 @@ internal sealed class JobWorker : IJobWorker
         _logger.LogDebug("Worker {Worker} stopped", _workerId);
     }
 
-    private async Task<bool> ProcessBatchAsync(JobBatch batch, CancellationToken executionToken)
+    private async Task<bool> ProcessBatchAsync(
+        JobBatch batch,
+        InFlightJobs inFlightJobs,
+        CancellationToken executionToken
+    )
     {
         for (var index = 0; index < batch.Jobs.Count; index++)
         {
@@ -97,7 +110,7 @@ internal sealed class JobWorker : IJobWorker
             catch (OperationCanceledException) when (executionToken.IsCancellationRequested)
             {
                 _logger.LogDebug("Worker {Worker} cancellation requested", _workerId);
-                await ReleaseRemainingPartitionJobsAsync(batch, index + 1);
+                await ReleaseRemainingPartitionJobsAsync(batch, inFlightJobs, index + 1);
                 return false;
             }
             catch (Exception ex)
@@ -105,16 +118,20 @@ internal sealed class JobWorker : IJobWorker
                 _logger.LogError(ex, "Worker {Worker} failed to process job {JobId}", _workerId, job.Id);
                 stopPartitionBatch = batch.IsPartitioned;
             }
+            finally
+            {
+                inFlightJobs.Remove(job.Id);
+            }
 
             if (executionToken.IsCancellationRequested)
             {
-                await ReleaseRemainingPartitionJobsAsync(batch, index + 1);
+                await ReleaseRemainingPartitionJobsAsync(batch, inFlightJobs, index + 1);
                 return false;
             }
 
             if (batch.IsPartitioned && (stopPartitionBatch || job.IsPartitionBlocked))
             {
-                await ReleaseRemainingPartitionJobsAsync(batch, index + 1);
+                await ReleaseRemainingPartitionJobsAsync(batch, inFlightJobs, index + 1);
                 return true;
             }
         }
@@ -122,7 +139,7 @@ internal sealed class JobWorker : IJobWorker
         return true;
     }
 
-    private async Task ReleaseRemainingPartitionJobsAsync(JobBatch batch, int startIndex)
+    private async Task ReleaseRemainingPartitionJobsAsync(JobBatch batch, InFlightJobs inFlightJobs, int startIndex)
     {
         if (!batch.IsPartitioned || startIndex >= batch.Jobs.Count)
             return;
@@ -141,7 +158,10 @@ internal sealed class JobWorker : IJobWorker
         }
 
         if (releasedJobs.Count == 0)
+        {
+            inFlightJobs.Remove(batch.Jobs.Skip(startIndex));
             return;
+        }
 
         try
         {
@@ -163,6 +183,10 @@ internal sealed class JobWorker : IJobWorker
                 _workerId,
                 batch.FirstJob.PartitionKey
             );
+        }
+        finally
+        {
+            inFlightJobs.Remove(batch.Jobs.Skip(startIndex));
         }
     }
 }

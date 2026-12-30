@@ -236,7 +236,7 @@ internal sealed class FlowTestHost : IAsyncDisposable
         queue.DegreeOfParallelism = options.QueueDegreeOfParallelism;
         queue.StorageCheckInterval = FlowTestTimings.PollInterval;
         queue.TickInterval = FlowTestTimings.PollInterval;
-        queue.VisibilityTimeout = FlowTestTimings.QueueVisibilityTimeout;
+        queue.VisibilityTimeout = options.QueueVisibilityTimeout;
     }
 }
 
@@ -246,6 +246,7 @@ internal sealed class FlowHostOptions
     public bool AutoStart { get; set; } = true;
     public int QueueBatchSize { get; set; } = 10;
     public int QueueDegreeOfParallelism { get; set; } = 4;
+    public TimeSpan QueueVisibilityTimeout { get; set; } = FlowTestTimings.QueueVisibilityTimeout;
     public TimeSpan GracefulShutdownTimeout { get; set; } = TimeSpan.FromSeconds(1);
     public TimeSpan? JobRetention { get; set; }
     public Action<AtomizerOptions>? ConfigureAtomizer { get; set; }

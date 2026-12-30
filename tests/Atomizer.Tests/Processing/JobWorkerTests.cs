@@ -20,6 +20,7 @@ public class JobWorkerTests
     private readonly IAtomizerClock _clock = Substitute.For<IAtomizerClock>();
     private readonly TestableLogger _logger = Substitute.For<TestableLogger>();
 
+    private readonly InFlightJobs _inFlightJobs = new();
     private readonly WorkerId _workerId = new("instance-1", QueueKey.Default, 0);
     private readonly AtomizerJob _job;
     private readonly DateTimeOffset _now = DateTimeOffset.UtcNow;
@@ -70,7 +71,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(Arg.Any<WorkerId>(), Arg.Any<Guid>()).Returns(processor);
 
         // Act
-        var runTask = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var runTask = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
         var processed = await WaitOrTimeout(processedTcs.Task, Timeout);
 
         // Assert
@@ -88,6 +89,35 @@ public class JobWorkerTests
     }
 
     [Fact]
+    public async Task RunAsync_WhenProcessorThrows_ShouldTrackJobOnlyWhileProcessing()
+    {
+        // Arrange
+        using var ioCts = new CancellationTokenSource();
+        var channel = Channel.CreateUnbounded<JobBatch>();
+        _inFlightJobs.Add(new[] { _job });
+        channel.Writer.TryWrite(new JobBatch(new[] { _job }));
+
+        var trackedWhileProcessing = false;
+        var processor = Substitute.For<IJobProcessor>();
+        processor
+            .ProcessAsync(Arg.Any<AtomizerJob>(), Arg.Any<CancellationToken>())
+            .Returns(_ =>
+            {
+                trackedWhileProcessing = _inFlightJobs.Contains(_job.Id);
+                ioCts.Cancel();
+                throw new InvalidOperationException("storage unavailable");
+            });
+        _jobProcessorFactory.Create(Arg.Any<WorkerId>(), Arg.Any<Guid>()).Returns(processor);
+
+        // Act
+        await _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, CancellationToken.None);
+
+        // Assert
+        trackedWhileProcessing.Should().BeTrue();
+        _inFlightJobs.Contains(_job.Id).Should().BeFalse();
+    }
+
+    [Fact]
     public async Task RunAsync_WhenIoTokenAlreadyCanceled_ShouldStartThenStopWithoutReading()
     {
         // Arrange
@@ -102,7 +132,7 @@ public class JobWorkerTests
         );
 
         // Act
-        var run = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var run = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
         (await WaitOrTimeout(run, Timeout))
             .Should()
             .BeTrue("worker should stop immediately when IO token is already canceled");
@@ -127,7 +157,7 @@ public class JobWorkerTests
         );
 
         // Act
-        var run = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var run = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
 
         ioCts.Cancel(); // trigger OperationCanceledException in ReadAsync
         (await WaitOrTimeout(run, Timeout)).Should().BeTrue("worker should stop on IO cancellation during read");
@@ -163,7 +193,7 @@ public class JobWorkerTests
 
         // Act
         var run = Task.Run(
-            () => _sut.RunAsync(reader, ioCts.Token, executionCts.Token),
+            () => _sut.RunAsync(reader, _inFlightJobs, ioCts.Token, executionCts.Token),
             TestContext.Current.CancellationToken
         );
 
@@ -206,7 +236,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(Arg.Any<WorkerId>(), Arg.Any<Guid>()).Returns(processor);
 
         // Act
-        var run = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var run = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
         (await WaitOrTimeout(run, Timeout)).Should().BeTrue("worker should stop on execution cancellation");
 
         // Assert
@@ -266,7 +296,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(Arg.Any<WorkerId>(), Arg.Any<Guid>()).Returns(processor);
 
         // Act
-        var run = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var run = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
 
         (await WaitOrTimeout(secondProcessed.Task, Timeout))
             .Should()
@@ -355,7 +385,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(_workerId, second.Id).Returns(secondProcessor);
 
         // Act
-        var runTask = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var runTask = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
 
         (await WaitOrTimeout(firstProcessed.Task, Timeout)).Should().BeTrue();
         (await WaitOrTimeout(secondReleased.Task, Timeout)).Should().BeTrue();
@@ -415,7 +445,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(Arg.Any<WorkerId>(), Arg.Any<Guid>()).Returns(processor);
 
         // Act
-        var runTask = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var runTask = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
         (await WaitOrTimeout(processedAll.Task, Timeout)).Should().BeTrue();
 
         ioCts.Cancel();
@@ -468,7 +498,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(_workerId, second.Id).Returns(secondProcessor);
 
         // Act
-        var runTask = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var runTask = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
 
         (await WaitOrTimeout(firstStarted.Task, Timeout)).Should().BeTrue();
         (await WaitOrTimeout(secondStarted.Task, TimeSpan.FromMilliseconds(150)))
@@ -500,6 +530,7 @@ public class JobWorkerTests
         LeaseJob(first);
         LeaseJob(second);
         LeaseJob(third);
+        _inFlightJobs.Add(new[] { first, second, third });
         channel.Writer.TryWrite(new JobBatch(new[] { first, second, third }));
 
         var releasedJobs = new TaskCompletionSource<IReadOnlyList<AtomizerJob>>(
@@ -540,7 +571,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(_workerId, third.Id).Returns(thirdProcessor);
 
         // Act
-        var runTask = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var runTask = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
         var released = await WaitForResultOrTimeout(releasedJobs.Task, Timeout);
 
         ioCts.Cancel();
@@ -553,6 +584,7 @@ public class JobWorkerTests
         second.Attempts.Should().Be(1);
         third.Status.Should().Be(AtomizerJobStatus.Pending);
         third.LeaseToken.Should().BeNull();
+        _inFlightJobs.Snapshot().Should().BeEmpty();
 
         await thirdProcessor.DidNotReceiveWithAnyArgs().ProcessAsync(null!, CancellationToken.None);
     }
@@ -606,7 +638,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(_workerId, third.Id).Returns(thirdProcessor);
 
         // Act
-        var runTask = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var runTask = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
         var released = await WaitForResultOrTimeout(releasedJobs.Task, Timeout);
 
         ioCts.Cancel();
@@ -667,7 +699,7 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(_workerId, third.Id).Returns(thirdProcessor);
 
         // Act
-        var runTask = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var runTask = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
         var released = await WaitForResultOrTimeout(releasedJobs.Task, Timeout);
 
         // Assert
@@ -723,8 +755,8 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(Arg.Any<WorkerId>(), second.Id).Returns(secondProcessor);
 
         // Act
-        var firstRun = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
-        var secondRun = secondWorker.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var firstRun = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
+        var secondRun = secondWorker.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
 
         (await WaitOrTimeout(firstStarted.Task, Timeout)).Should().BeTrue();
         (await WaitOrTimeout(secondStarted.Task, Timeout))
@@ -769,8 +801,8 @@ public class JobWorkerTests
         _jobProcessorFactory.Create(Arg.Any<WorkerId>(), second.Id).Returns(secondProcessor);
 
         // Act
-        var firstRun = _sut.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
-        var secondRun = secondWorker.RunAsync(channel.Reader, ioCts.Token, executionCts.Token);
+        var firstRun = _sut.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
+        var secondRun = secondWorker.RunAsync(channel.Reader, _inFlightJobs, ioCts.Token, executionCts.Token);
 
         (await WaitOrTimeout(firstStarted.Task, Timeout)).Should().BeTrue();
         (await WaitOrTimeout(secondStarted.Task, Timeout))
