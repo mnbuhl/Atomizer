@@ -1,6 +1,6 @@
 # EF Core storage compatibility
 
-Configure the database provider on the storage DbContext and register it with `UseEntityFrameworkCoreStorage<TDbContext>()`. Atomizer uses the registered DbContext and acquires advisory locks on its connection. Job polling shares a short lease across queues, so queue names that compare equal under the database collation cannot claim the same jobs.
+Configure the database provider on the storage DbContext and register it with `UseEntityFrameworkCoreStorage<TDbContext>()`. Atomizer enables locking on the registered DbContext in either registration order. Core coordinates leases, polling uses skip-locked reads, and compound writes use advisory locks on the same connection.
 
 - PostgreSQL uses Npgsql.
 - SQL Server uses the Microsoft EF Core provider.

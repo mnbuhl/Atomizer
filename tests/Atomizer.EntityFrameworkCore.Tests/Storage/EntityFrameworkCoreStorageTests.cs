@@ -7,6 +7,7 @@ using Atomizer.Tests.Utilities;
 using Atomizer.Tests.Utilities.Stubs;
 using Atomizer.Tests.Utilities.TestJobs;
 using AwesomeAssertions;
+using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using NSubstitute;
 
@@ -275,7 +276,7 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ExecuteInLeaseAsync_WhenAnotherPollerOwnsTheLease_ShouldSkipQueuePolling()
+    public async Task GetDueJobsAsync_WhenAnotherTransactionLocksAJob_ShouldReturnOnlyUnlockedJobs()
     {
         // Arrange
         var now = _clock.UtcNow;
@@ -306,25 +307,24 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         await storage1.InsertAsync(dueJob1, CancellationToken.None);
         await storage2.InsertAsync(dueJob2, CancellationToken.None);
 
-        var queue = QueueKey.Default;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var transaction = await dbContext1.Database.BeginTransactionAsync(
+            System.Data.IsolationLevel.ReadCommitted,
+            cancellationToken
+        );
+        await dbContext1
+            .Set<AtomizerJobEntity>()
+            .Where(job => job.Id == dueJob1.Id)
+            .ForUpdate(LockBehavior.SkipLocked)
+            .SingleAsync(cancellationToken);
 
-        var firstFetch = await storage1.ExecuteInLeaseAsync(
-            queue,
-            async ct =>
-            {
-                var items = await storage1.GetDueJobsAsync(QueueKey.Default, now, 10, ct);
-                var secondFetch = await storage2.ExecuteInLeaseAsync(
-                    queue,
-                    ct => storage2.GetDueJobsAsync(QueueKey.Default, now, 10, ct),
-                    ct
-                );
-                secondFetch.Should().BeNull();
-                return items;
-            },
-            TestContext.Current.CancellationToken
+        var dueJobs = await storage2.ExecuteInLeaseAsync(
+            QueueKey.Default,
+            ct => storage2.GetDueJobsAsync(QueueKey.Default, now, 10, ct),
+            cancellationToken
         );
 
-        firstFetch.Should().HaveCount(2);
+        dueJobs.Should().ContainSingle().Which.Id.Should().Be(dueJob2.Id);
     }
 
     [Fact]

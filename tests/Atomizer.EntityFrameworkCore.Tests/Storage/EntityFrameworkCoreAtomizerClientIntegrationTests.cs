@@ -16,6 +16,7 @@ public abstract class EntityFrameworkCoreAtomizerClientIntegrationTests<TDbConte
     private ServiceProvider? _provider;
 
     protected abstract TDbContext CreateDbContext();
+    protected abstract void AddDbContext(IServiceCollection services);
 
     public ValueTask InitializeAsync() => ValueTask.CompletedTask;
 
@@ -124,12 +125,13 @@ public abstract class EntityFrameworkCoreAtomizerClientIntegrationTests<TDbConte
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddSingleton<ClientActionTestRecorder>();
-        services.AddScoped(_ => CreateDbContext());
         services.AddAtomizer(options =>
         {
             options.AddHandlersFrom<ClientActionTestJob>();
             options.UseEntityFrameworkCoreStorage<TDbContext>();
         });
+
+        AddDbContext(services);
 
         _provider = services.BuildServiceProvider(validateScopes: true);
         return _provider;
@@ -155,6 +157,8 @@ public sealed class MySqlAtomizerClientIntegrationTests(MySqlDatabaseFixture fix
     : EntityFrameworkCoreAtomizerClientIntegrationTests<MySqlDbContext>
 {
     protected override MySqlDbContext CreateDbContext() => fixture.CreateNewDbContext();
+
+    protected override void AddDbContext(IServiceCollection services) => fixture.AddDbContext(services);
 }
 
 [Collection(nameof(PostgreSqlDatabaseFixture))]
@@ -162,6 +166,8 @@ public sealed class PostgresAtomizerClientIntegrationTests(PostgreSqlDatabaseFix
     : EntityFrameworkCoreAtomizerClientIntegrationTests<PostgresDbContext>
 {
     protected override PostgresDbContext CreateDbContext() => fixture.CreateNewDbContext();
+
+    protected override void AddDbContext(IServiceCollection services) => fixture.AddDbContext(services);
 }
 
 [Collection(nameof(SqlServerDatabaseFixture))]
@@ -169,4 +175,6 @@ public sealed class SqlServerAtomizerClientIntegrationTests(SqlServerDatabaseFix
     : EntityFrameworkCoreAtomizerClientIntegrationTests<SqlServerDbContext>
 {
     protected override SqlServerDbContext CreateDbContext() => fixture.CreateNewDbContext();
+
+    protected override void AddDbContext(IServiceCollection services) => fixture.AddDbContext(services);
 }

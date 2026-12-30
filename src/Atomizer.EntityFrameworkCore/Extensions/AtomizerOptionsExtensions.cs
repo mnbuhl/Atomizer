@@ -1,5 +1,6 @@
 ﻿using Atomizer.Core;
 using Atomizer.EntityFrameworkCore.Storage;
+using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -35,7 +36,10 @@ public static class AtomizerOptionsExtensions
                 sp.GetRequiredService<IAtomizerClock>()
             ),
             ServiceLifetime.Scoped
-        );
+        )
+        {
+            ConfigureServices = services => services.AddEntityFrameworkCoreLocking<TDbContext>(),
+        };
 
         return options;
     }

@@ -39,6 +39,7 @@ public static class ServiceCollectionExtensions
             options.AddQueue(QueueKey.Default);
         }
 
+        options.JobStorageOptions.ConfigureServices?.Invoke(services);
         services.AddSingleton(options);
         services.Add(options.Handlers);
         services.AddSingleton<IAtomizerClient, AtomizerClient>();

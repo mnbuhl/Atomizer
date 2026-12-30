@@ -1,6 +1,7 @@
 ﻿using Atomizer.EntityFrameworkCore.Tests.TestSetup;
 using Atomizer.EntityFrameworkCore.Tests.TestSetup.MySql;
 using DotNet.Testcontainers.Builders;
+using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using Testcontainers.MySql;
@@ -24,19 +25,19 @@ public class MySqlDatabaseFixture : BaseDatabaseFixture<MySqlDbContext>, ICollec
         new OracleMySqlDbContext(
             new DbContextOptionsBuilder<OracleMySqlDbContext>()
                 .UseMySQL(DatabaseContainer.GetConnectionString())
+                .UseLocking()
                 .Options
         );
 
-    protected override MySqlDbContext ConfigureDbContext()
+    protected override void ConfigureProvider(DbContextOptionsBuilder options)
     {
-        var optionsBuilder = new DbContextOptionsBuilder<MySqlDbContext>();
-        optionsBuilder.UseMySql(
+        options.UseMySql(
             DatabaseContainer.GetConnectionString(),
             ServerVersion.AutoDetect(DatabaseContainer.GetConnectionString())
         );
-
-        return new MySqlDbContext(optionsBuilder.Options);
     }
+
+    protected override MySqlDbContext CreateDbContext(DbContextOptions<MySqlDbContext> options) => new(options);
 
     private sealed class UtcDateTimeOffsetConverter()
         : ValueConverter<DateTimeOffset, DateTime>(

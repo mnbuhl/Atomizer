@@ -4,9 +4,9 @@
     "net10.0": {
       "EntityFrameworkCore.Locking": {
         "type": "Direct",
-        "requested": "[2.2.0-preview.1, )",
-        "resolved": "2.2.0-preview.1",
-        "contentHash": "t8rinDpj6c4rbWL3dim8H6X+uGzrmC/Mk0U6Qekd59gYsC+rdTr2mT90i2zf9BVRFOEIP9D+qs+bBcW5RsroMQ==",
+        "requested": "[2.2.0-preview.2, )",
+        "resolved": "2.2.0-preview.2",
+        "contentHash": "N9T4q8F6KcjYtIY1+Vy83yDAQt3tAFBcHkjh1wPc9oNLt6FHtucYfkj89eN0Tkz+MTeqXGcJ8TvAn4alrVRVpg==",
         "dependencies": {
           "Microsoft.EntityFrameworkCore.Relational": "[10.0.0, 12.0.0)",
           "System.IO.Hashing": "8.0.0"
