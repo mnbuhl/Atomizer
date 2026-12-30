@@ -6,6 +6,11 @@ namespace Atomizer.Abstractions;
 public interface IAtomizerWriteLeaseStorage
 {
     /// <summary>
+    /// Reads a schedule for mutation, holding its row lock until the caller's write lease ends.
+    /// </summary>
+    Task<AtomizerSchedule?> GetScheduleForUpdateAsync(Guid scheduleId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Acquires the lease, runs the write, and returns its result after the lease commits.
     /// Acquisition failures are surfaced to the caller.
     /// </summary>

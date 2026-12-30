@@ -49,7 +49,7 @@ Public entry point: `IAtomizerClient` supports `EnqueueAsync<TPayload>`, `Schedu
 - In-memory storage uses `ConcurrentDictionary<Guid, AtomizerJob>` plus queue indexes and retains only recent terminal jobs.
 - EF Core storage uses `AtomizerJobEntity`, `AtomizerJobErrorEntity`, and `AtomizerScheduleEntity`; register with `modelBuilder.AddAtomizerEntities(schema: "atomizer")`.
 - Atomizer configures locking internally for PostgreSQL, SQL Server, and MySQL. See [Compatibility](COMPATIBILITY.md) for provider setup.
-- The core package requests leases for polling and compound writes. EF Core uses transactions and skip-locked polling on the registered context, with advisory locks for compound writes and scheduler coordination.
+- The core package requests leases for polling and compound writes. EF Core uses transactions and skip-locked polling on the registered context, with advisory locks for compound writes.
 
 ## Code Standards
 

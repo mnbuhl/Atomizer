@@ -500,7 +500,7 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task ExecuteInLeaseAsync_WhenAnotherPollerOwnsTheLease_ShouldSkipSchedulePolling()
+    public async Task GetDueSchedulesAsync_WhenAScheduleWriteHoldsARowLock_ShouldReturnOnlyUnlockedSchedules()
     {
         // Arrange
         var now = _clock.UtcNow;
@@ -532,28 +532,27 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         await using var dbContext2 = _dbContextFactory();
         var storage2 = _storageFactory(dbContext2);
 
-        await storage1.UpsertScheduleAsync(dueSchedule1, CancellationToken.None);
-        await storage2.UpsertScheduleAsync(dueSchedule2, CancellationToken.None);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var lockedScheduleId = await storage1.UpsertScheduleAsync(dueSchedule1, cancellationToken);
+        var unlockedScheduleId = await storage2.UpsertScheduleAsync(dueSchedule2, cancellationToken);
 
-        var queue = QueueKey.Scheduler;
-
-        var firstFetch = await storage1.ExecuteInLeaseAsync(
-            queue,
+        var dueSchedules = await storage1.ExecuteInWriteLeaseAsync(
+            QueueKey.Scheduler,
             async ct =>
             {
-                var items = await storage1.GetDueSchedulesAsync(now, ct);
-                var secondFetch = await storage2.ExecuteInLeaseAsync(
-                    queue,
-                    ct => storage2.GetDueSchedulesAsync(now, ct),
+                var schedule = await storage1.GetScheduleForUpdateAsync(lockedScheduleId, ct);
+                schedule.Should().NotBeNull();
+
+                return await storage2.ExecuteInLeaseAsync(
+                    QueueKey.Scheduler,
+                    pollToken => storage2.GetDueSchedulesAsync(now, pollToken),
                     ct
                 );
-                secondFetch.Should().BeNull();
-                return items;
             },
-            TestContext.Current.CancellationToken
+            cancellationToken
         );
 
-        firstFetch.Should().HaveCount(2);
+        dueSchedules.Should().ContainSingle().Which.Id.Should().Be(unlockedScheduleId);
     }
 
     [Fact]

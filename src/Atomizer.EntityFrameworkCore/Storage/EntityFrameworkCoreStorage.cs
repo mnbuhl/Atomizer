@@ -471,6 +471,16 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage,
             )
             .ExecuteDeleteAsync(cancellationToken);
 
+    public async Task<AtomizerSchedule?> GetScheduleForUpdateAsync(Guid scheduleId, CancellationToken cancellationToken)
+    {
+        var entity = await ScheduleEntities
+            .AsNoTracking()
+            .Where(schedule => schedule.Id == scheduleId)
+            .ForUpdate()
+            .SingleOrDefaultAsync(cancellationToken);
+        return entity?.ToAtomizerSchedule();
+    }
+
     public async Task<IReadOnlyList<AtomizerSchedule>> GetSchedulesAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -529,15 +539,7 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage,
         QueueKey queue,
         Func<CancellationToken, Task<TResult>> callback,
         CancellationToken cancellationToken
-    ) =>
-        ReferenceEquals(queue, QueueKey.Scheduler)
-            ? ExecuteWithAdvisoryLeaseAsync(
-                SchedulerLeaseKey,
-                (key, ct) => _dbContext.Database.TryAcquireDistributedLockAsync(key, ct),
-                callback,
-                cancellationToken
-            )
-            : ExecuteInTransactionAsync(callback, cancellationToken);
+    ) => ExecuteInTransactionAsync(callback, cancellationToken);
 
     public Task ExecuteInLeaseAsync(
         QueueKey queue,
@@ -554,33 +556,22 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage,
             cancellationToken
         );
 
-    public Task<TResult> ExecuteInWriteLeaseAsync<TResult>(
+    public async Task<TResult> ExecuteInWriteLeaseAsync<TResult>(
         QueueKey queue,
         Func<CancellationToken, Task<TResult>> write,
         CancellationToken cancellationToken
-    ) =>
-        ExecuteWithAdvisoryLeaseAsync(
-            ReferenceEquals(queue, QueueKey.Scheduler) ? SchedulerLeaseKey : PartitionSequenceLeaseKey,
-            async (key, ct) => await _dbContext.Database.AcquireDistributedLockAsync(key, _options.LockTimeout, ct),
-            write,
-            cancellationToken
-        );
-
-    private async Task<TResult> ExecuteWithAdvisoryLeaseAsync<TResult>(
-        string key,
-        Func<string, CancellationToken, Task<IDistributedLockHandle?>> acquire,
-        Func<CancellationToken, Task<TResult>> callback,
-        CancellationToken cancellationToken
     )
     {
+        var key = ReferenceEquals(queue, QueueKey.Scheduler) ? SchedulerLeaseKey : PartitionSequenceLeaseKey;
         await _dbContext.Database.OpenConnectionAsync(cancellationToken);
         try
         {
-            await using var lease = await acquire(key, cancellationToken);
-            if (lease is null)
-                return default!;
-
-            return await ExecuteInTransactionAsync(callback, cancellationToken);
+            await using var lease = await _dbContext.Database.AcquireDistributedLockAsync(
+                key,
+                _options.LockTimeout,
+                cancellationToken
+            );
+            return await ExecuteInTransactionAsync(write, cancellationToken);
         }
         finally
         {

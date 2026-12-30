@@ -177,7 +177,9 @@ internal sealed class DashboardCommandService
         CancellationToken cancellationToken
     )
     {
-        var schedule = await GetScheduleAsync(scheduleId, cancellationToken);
+        var schedule = _storage is IAtomizerWriteLeaseStorage leasingStorage
+            ? await leasingStorage.GetScheduleForUpdateAsync(scheduleId, cancellationToken)
+            : await GetScheduleAsync(scheduleId, cancellationToken);
         if (schedule is null)
         {
             return DashboardCommandResult<ScheduleActionResponse>.NotFound("Schedule was not found.");
