@@ -492,8 +492,13 @@ internal sealed class RedisStorage : IAtomizerStorage, IDisposable
         cancellationToken.ThrowIfCancellationRequested();
 
         var lockValue = await AcquireLockAsync(_keys.HeartbeatsLock, wait: true, cancellationToken);
+        string? jobLockValue = null;
         try
         {
+            // Job writes, including lease renewal, read and store jobs under this lock. Taking it before the server
+            // record is removed also means that a timeout here leaves the recovery to be retried.
+            jobLockValue = await AcquireLockAsync(_keys.InsertLock, wait: true, cancellationToken);
+
             var server = await ReadServerAsync(instanceId, cancellationToken);
             if (server is null || server.LastHeartbeatAt >= staleBefore)
                 return AtomizerHeartbeatRecoveryResult.NotRecovered(instanceId);
@@ -524,6 +529,7 @@ internal sealed class RedisStorage : IAtomizerStorage, IDisposable
         }
         finally
         {
+            await ReleaseLockAsync(_keys.InsertLock, jobLockValue);
             await ReleaseLockAsync(_keys.HeartbeatsLock, lockValue);
         }
     }
