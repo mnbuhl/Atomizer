@@ -4,16 +4,14 @@ using Atomizer.Core;
 using Atomizer.EntityFrameworkCore.Entities;
 using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Storage;
 using Microsoft.Extensions.Logging;
 
 namespace Atomizer.EntityFrameworkCore.Storage;
 
-internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
+internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage, IAtomizerWriteLeaseStorage
     where TDbContext : DbContext
 {
     private readonly TDbContext _dbContext;
-    private readonly DbContextOptions _lockingOptions;
     private readonly EntityFrameworkCoreJobStorageOptions _options;
     private readonly ILogger<EntityFrameworkCoreStorage<TDbContext>> _logger;
     private readonly IAtomizerClock _clock;
@@ -34,14 +32,10 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         _options = options;
         _logger = logger;
         _clock = clock;
-        _lockingOptions = LockingDbContextOptions.Create(dbContext);
-    }
-
-    private DbContext CreateLockingContext()
-    {
-        var context = new DbContext(_lockingOptions);
-        context.Database.SetDbConnection(_dbContext.Database.GetDbConnection());
-        return context;
+        if (!dbContext.Database.SupportsDistributedLocks())
+            throw new LockingConfigurationException(
+                $"The EF Core provider '{dbContext.Database.ProviderName}' does not support Atomizer leases."
+            );
     }
 
     public async Task UpsertHeartbeatAsync(AtomizerActiveServer server, CancellationToken cancellationToken)
@@ -150,15 +144,6 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
 
     public async Task<Guid> InsertAsync(AtomizerJob job, CancellationToken cancellationToken)
     {
-        var entity = job.PartitionKey is null
-            ? await InsertJobAsync(job, cancellationToken)
-            : await ExecuteInLeaseAsync("partition-sequences", ct => InsertJobAsync(job, ct), cancellationToken);
-        job.SequenceNumber = entity.SequenceNumber;
-        return entity.Id;
-    }
-
-    private async Task<AtomizerJobEntity> InsertJobAsync(AtomizerJob job, CancellationToken cancellationToken)
-    {
         if (job.IdempotencyKey is not null)
         {
             var existing = await JobEntities
@@ -172,7 +157,8 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
                     job.IdempotencyKey,
                     existing.Id
                 );
-                return existing;
+                job.SequenceNumber = existing.SequenceNumber;
+                return existing.Id;
             }
         }
 
@@ -187,7 +173,8 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
 
         JobEntities.Add(entity);
         await _dbContext.SaveChangesAsync(cancellationToken);
-        return entity;
+        job.SequenceNumber = entity.SequenceNumber;
+        return entity.Id;
     }
 
     public async Task UpdateJobsAsync(IEnumerable<AtomizerJob> jobs, CancellationToken cancellationToken)
@@ -228,22 +215,14 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         }
     }
 
-    public Task<IReadOnlyList<AtomizerJob>> GetDueJobsAsync(
-        QueueKey queueKey,
-        DateTimeOffset now,
-        int batchSize,
-        CancellationToken cancellationToken
-    ) => QueryInLeaseAsync((context, ct) => GetDueJobsAsync(context, queueKey, now, batchSize, ct), cancellationToken);
-
-    private static async Task<IReadOnlyList<AtomizerJob>> GetDueJobsAsync(
-        DbContext lockingContext,
+    public async Task<IReadOnlyList<AtomizerJob>> GetDueJobsAsync(
         QueueKey queueKey,
         DateTimeOffset now,
         int batchSize,
         CancellationToken cancellationToken
     )
     {
-        var queueJobs = lockingContext.Set<AtomizerJobEntity>().Where(job => job.QueueKey == queueKey.Key);
+        var queueJobs = JobEntities.Where(job => job.QueueKey == queueKey.Key);
         var dueJobs = queueJobs.Where(job =>
             (
                 job.Status == AtomizerEntityJobStatus.Pending
@@ -285,11 +264,7 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
             .ThenBy(job => job.ScheduledAt)
             .ThenBy(job => job.Id);
 
-        var entities = await eligibleJobs
-            .AsNoTracking()
-            .Take(batchSize)
-            .ForUpdate(LockBehavior.SkipLocked)
-            .ToListAsync(cancellationToken);
+        var entities = await eligibleJobs.AsNoTracking().Take(batchSize).ToListAsync(cancellationToken);
 
         return entities.Select(job => job.ToAtomizerJob()).ToList();
     }
@@ -311,24 +286,14 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
                 cancellationToken
             );
 
-    public Task<Guid> UpsertScheduleAsync(AtomizerSchedule schedule, CancellationToken cancellationToken) =>
-        ExecuteInLeaseAsync("schedule-upserts", ct => UpsertScheduleInLeaseAsync(schedule, ct), cancellationToken);
-
-    private async Task<Guid> UpsertScheduleInLeaseAsync(AtomizerSchedule schedule, CancellationToken cancellationToken)
+    public async Task<Guid> UpsertScheduleAsync(AtomizerSchedule schedule, CancellationToken cancellationToken)
     {
         var entity = schedule.ToEntity();
         var now = _clock.UtcNow;
-
-        var existingId = await QueryInLeaseAsync(
-            (context, ct) =>
-                context
-                    .Set<AtomizerScheduleEntity>()
-                    .Where(s => s.JobKey == entity.JobKey)
-                    .ForUpdate()
-                    .Select(s => (Guid?)s.Id)
-                    .SingleOrDefaultAsync(ct),
-            cancellationToken
-        );
+        var existingId = await ScheduleEntities
+            .Where(s => s.JobKey == entity.JobKey)
+            .Select(s => (Guid?)s.Id)
+            .SingleOrDefaultAsync(cancellationToken);
 
         if (existingId is null)
         {
@@ -393,42 +358,18 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
         }
     }
 
-    public Task<IReadOnlyList<AtomizerSchedule>> GetDueSchedulesAsync(
+    public async Task<IReadOnlyList<AtomizerSchedule>> GetDueSchedulesAsync(
         DateTimeOffset now,
-        CancellationToken cancellationToken
-    ) =>
-        QueryInLeaseAsync<IReadOnlyList<AtomizerSchedule>>(
-            async (context, ct) =>
-            {
-                var entities = await context
-                    .Set<AtomizerScheduleEntity>()
-                    .AsNoTracking()
-                    .Where(schedule => schedule.Enabled && schedule.NextRunAt <= now)
-                    .OrderBy(schedule => schedule.NextRunAt)
-                    .ThenBy(schedule => schedule.Id)
-                    .ForUpdate(LockBehavior.SkipLocked)
-                    .ToListAsync(ct);
-                return entities.Select(schedule => schedule.ToAtomizerSchedule()).ToList();
-            },
-            cancellationToken
-        );
-
-    private async Task<TResult> QueryInLeaseAsync<TResult>(
-        Func<DbContext, CancellationToken, Task<TResult>> query,
         CancellationToken cancellationToken
     )
     {
-        var transaction = _dbContext.Database.CurrentTransaction;
-        await using var ownedTransaction = transaction is null
-            ? await _dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken)
-            : null;
-
-        await using var lockingContext = CreateLockingContext();
-        await lockingContext.Database.UseTransactionAsync(
-            (transaction ?? ownedTransaction!).GetDbTransaction(),
-            cancellationToken
-        );
-        return await query(lockingContext, cancellationToken);
+        var entities = await ScheduleEntities
+            .AsNoTracking()
+            .Where(schedule => schedule.Enabled && schedule.NextRunAt <= now)
+            .OrderBy(schedule => schedule.NextRunAt)
+            .ThenBy(schedule => schedule.Id)
+            .ToListAsync(cancellationToken);
+        return entities.Select(schedule => schedule.ToAtomizerSchedule()).ToList();
     }
 
     public async Task<PagedResult<AtomizerJob>> GetJobsAsync(JobQuery query, CancellationToken cancellationToken)
@@ -575,22 +516,17 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
             .ToList();
     }
 
-    public async Task<TResult> ExecuteInLeaseAsync<TResult>(
+    public Task<TResult> ExecuteInLeaseAsync<TResult>(
         QueueKey queue,
         Func<CancellationToken, Task<TResult>> callback,
         CancellationToken cancellationToken
-    )
-    {
-        await using var scope = await DatabaseTransactionLeasingScope.StartTransaction(
-            _dbContext,
-            _options.LockTimeout,
+    ) =>
+        ExecuteInLeaseAsync(
+            queue,
+            (key, ct) => _dbContext.Database.TryAcquireDistributedLockAsync(key, ct),
+            callback,
             cancellationToken
         );
-        if (!scope.Acquired)
-            return default!;
-
-        return await ExecuteInLeaseAsync(scope, callback, cancellationToken);
-    }
 
     public Task ExecuteInLeaseAsync(
         QueueKey queue,
@@ -607,38 +543,55 @@ internal sealed class EntityFrameworkCoreStorage<TDbContext> : IAtomizerStorage
             cancellationToken
         );
 
-    private async Task<TResult> ExecuteInLeaseAsync<TResult>(
-        string operation,
-        Func<CancellationToken, Task<TResult>> callback,
+    public Task<TResult> ExecuteInWriteLeaseAsync<TResult>(
+        QueueKey queue,
+        Func<CancellationToken, Task<TResult>> write,
         CancellationToken cancellationToken
-    )
-    {
-        await using var lockingContext = CreateLockingContext();
-
-        // One lock per operation protects empty partitions and collation-equivalent keys.
-        await using var writeLock = await lockingContext.Database.AcquireDistributedLockAsync(
-            $"Atomizer:{operation}",
-            _options.LockTimeout,
+    ) =>
+        ExecuteInLeaseAsync(
+            queue,
+            async (key, ct) => await _dbContext.Database.AcquireDistributedLockAsync(key, _options.LockTimeout, ct),
+            write,
             cancellationToken
         );
-        await using var scope = await DatabaseTransactionLeasingScope.StartTransaction(_dbContext, cancellationToken);
-        return await ExecuteInLeaseAsync(scope, callback, cancellationToken);
-    }
 
-    private static async Task<TResult> ExecuteInLeaseAsync<TResult>(
-        DatabaseTransactionLeasingScope scope,
+    private async Task<TResult> ExecuteInLeaseAsync<TResult>(
+        QueueKey queue,
+        Func<string, CancellationToken, Task<IDistributedLockHandle?>> acquire,
         Func<CancellationToken, Task<TResult>> callback,
         CancellationToken cancellationToken
     )
     {
+        await _dbContext.Database.OpenConnectionAsync(cancellationToken);
         try
         {
-            return await callback(cancellationToken);
+            await using var lease = await acquire(GetLeaseKey(queue), cancellationToken);
+            if (lease is null)
+                return default!;
+
+            await using var scope = await DatabaseTransactionLeasingScope.StartTransaction(
+                _dbContext,
+                cancellationToken
+            );
+            try
+            {
+                return await callback(cancellationToken);
+            }
+            catch
+            {
+                scope.Abort();
+                throw;
+            }
         }
-        catch
+        finally
         {
-            scope.Abort();
-            throw;
+            await _dbContext.Database.CloseConnectionAsync();
         }
     }
+
+    // Queue filters use the database collation, so differently spelled keys can match the same jobs.
+    private static string GetLeaseKey(QueueKey queue) =>
+        ReferenceEquals(queue, QueueKey.Scheduler) ? "Atomizer:schedule-upserts"
+        : ReferenceEquals(queue, QueueKey.PartitionSequences) ? "Atomizer:partition-sequences"
+        : "Atomizer:queue-poll";
 }

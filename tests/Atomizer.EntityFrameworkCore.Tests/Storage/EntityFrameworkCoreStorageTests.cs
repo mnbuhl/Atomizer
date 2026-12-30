@@ -89,7 +89,7 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
             jobs.Select(async job =>
             {
                 await using var context = _dbContextFactory();
-                await _storageFactory(context).InsertAsync(job, cancellationToken);
+                await _storageFactory(context).InsertWithLeaseAsync(job, cancellationToken);
             })
         );
 
@@ -275,7 +275,7 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GetDueJobsAsync_WhenForUpdate_ShouldNotReturnSameJobs()
+    public async Task ExecuteInLeaseAsync_WhenAnotherPollerOwnsTheLease_ShouldSkipQueuePolling()
     {
         // Arrange
         var now = _clock.UtcNow;
@@ -306,26 +306,25 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         await storage1.InsertAsync(dueJob1, CancellationToken.None);
         await storage2.InsertAsync(dueJob2, CancellationToken.None);
 
-        dbContext1.ChangeTracker.Clear();
+        var queue = QueueKey.Default;
 
-        await using var transaction1 = await dbContext1.Database.BeginTransactionAsync(
+        var firstFetch = await storage1.ExecuteInLeaseAsync(
+            queue,
+            async ct =>
+            {
+                var items = await storage1.GetDueJobsAsync(QueueKey.Default, now, 10, ct);
+                var secondFetch = await storage2.ExecuteInLeaseAsync(
+                    queue,
+                    ct => storage2.GetDueJobsAsync(QueueKey.Default, now, 10, ct),
+                    ct
+                );
+                secondFetch.Should().BeNull();
+                return items;
+            },
             TestContext.Current.CancellationToken
         );
 
-        await using var transaction2 = await dbContext2.Database.BeginTransactionAsync(
-            TestContext.Current.CancellationToken
-        );
-
-        // Act
-        var dueJobsFirstFetch = await storage1.GetDueJobsAsync(QueueKey.Default, now, 10, CancellationToken.None);
-        var dueJobsSecondFetch = await storage2.GetDueJobsAsync(QueueKey.Default, now, 10, CancellationToken.None);
-
-        await transaction1.RollbackAsync(TestContext.Current.CancellationToken);
-        await transaction2.RollbackAsync(TestContext.Current.CancellationToken);
-
-        // Assert
-        dueJobsFirstFetch.Should().HaveCount(2);
-        dueJobsSecondFetch.Should().BeEmpty();
+        firstFetch.Should().HaveCount(2);
     }
 
     [Fact]
@@ -501,7 +500,7 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task GetDueSchedules_WhenForUpdate_ShouldNotReturnSameSchedules()
+    public async Task ExecuteInLeaseAsync_WhenAnotherPollerOwnsTheLease_ShouldSkipSchedulePolling()
     {
         // Arrange
         var now = _clock.UtcNow;
@@ -536,26 +535,25 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         await storage1.UpsertScheduleAsync(dueSchedule1, CancellationToken.None);
         await storage2.UpsertScheduleAsync(dueSchedule2, CancellationToken.None);
 
-        dbContext1.ChangeTracker.Clear();
+        var queue = QueueKey.Scheduler;
 
-        await using var transaction1 = await dbContext1.Database.BeginTransactionAsync(
+        var firstFetch = await storage1.ExecuteInLeaseAsync(
+            queue,
+            async ct =>
+            {
+                var items = await storage1.GetDueSchedulesAsync(now, ct);
+                var secondFetch = await storage2.ExecuteInLeaseAsync(
+                    queue,
+                    ct => storage2.GetDueSchedulesAsync(now, ct),
+                    ct
+                );
+                secondFetch.Should().BeNull();
+                return items;
+            },
             TestContext.Current.CancellationToken
         );
 
-        await using var transaction2 = await dbContext2.Database.BeginTransactionAsync(
-            TestContext.Current.CancellationToken
-        );
-
-        // Act
-        var dueSchedulesFirstFetch = await storage1.GetDueSchedulesAsync(now, CancellationToken.None);
-        var dueSchedulesSecondFetch = await storage2.GetDueSchedulesAsync(now, CancellationToken.None);
-
-        await transaction1.RollbackAsync(TestContext.Current.CancellationToken);
-        await transaction2.RollbackAsync(TestContext.Current.CancellationToken);
-
-        // Assert
-        dueSchedulesFirstFetch.Should().HaveCount(2);
-        dueSchedulesSecondFetch.Should().BeEmpty();
+        firstFetch.Should().HaveCount(2);
     }
 
     [Fact]
@@ -638,7 +636,11 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
                         now
                     );
 
-                    return await _storageFactory(context).UpsertScheduleAsync(schedule, cancellationToken);
+                    var storage = _storageFactory(context);
+                    return await storage.ExecuteScheduleWriteAsync(
+                        ct => storage.UpsertScheduleAsync(schedule, ct),
+                        cancellationToken
+                    );
                 })
         );
 

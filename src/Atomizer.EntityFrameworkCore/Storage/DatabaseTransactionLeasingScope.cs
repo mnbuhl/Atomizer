@@ -127,45 +127,12 @@ internal sealed class DatabaseTransactionLeasingScope : IDisposable, IAsyncDispo
         }
     }
 
-    internal static Task<DatabaseTransactionLeasingScope> StartTransaction(
+    internal static async Task<DatabaseTransactionLeasingScope> StartTransaction(
         DbContext dbContext,
-        CancellationToken cancellationToken
-    ) => StartTransaction(dbContext, cancellationToken, cancellationToken);
-
-    private static async Task<DatabaseTransactionLeasingScope> StartTransaction(
-        DbContext dbContext,
-        CancellationToken acquisitionToken,
         CancellationToken cancellationToken
     ) =>
         new(
-            await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, acquisitionToken),
+            await dbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken),
             cancellationToken
         );
-
-    /// <summary>
-    /// Begins a <see cref="System.Data.IsolationLevel.ReadCommitted"/> transaction on the given context,
-    /// returning a scope that wraps it. Returns a non-acquired scope if acquisition times out.
-    /// </summary>
-    /// <param name="dbContext">The database context on which to begin the transaction.</param>
-    /// <param name="timeout">Maximum time to wait for the transaction to start.</param>
-    /// <param name="cancellationToken">Cancellation token to cancel the operation.</param>
-    /// <returns>A <see cref="DatabaseTransactionLeasingScope"/> wrapping the started transaction.</returns>
-    public static async Task<DatabaseTransactionLeasingScope> StartTransaction(
-        DbContext dbContext,
-        TimeSpan timeout,
-        CancellationToken cancellationToken
-    )
-    {
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(timeout);
-        try
-        {
-            return await StartTransaction(dbContext, cts.Token, cancellationToken);
-        }
-        catch (OperationCanceledException)
-            when (cts.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-        {
-            return new DatabaseTransactionLeasingScope(null);
-        }
-    }
 }

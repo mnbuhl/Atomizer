@@ -74,7 +74,7 @@ internal sealed class DashboardCommandService
             partitionKey: source.PartitionKey
         );
 
-        await _storage.InsertAsync(retry, cancellationToken);
+        await _storage.InsertWithLeaseAsync(retry, cancellationToken);
         return DashboardCommandResult<JobActionResponse>.Ok(JobActionResponse.From(retry, source.Id));
     }
 
@@ -157,11 +157,21 @@ internal sealed class DashboardCommandService
 
         var now = _clock.UtcNow;
         var job = AtomizerJob.Create(queueKey, payloadType, request.Payload, now, now);
-        await _storage.InsertAsync(job, cancellationToken);
+        await _storage.InsertWithLeaseAsync(job, cancellationToken);
         return DashboardCommandResult<JobActionResponse>.Ok(JobActionResponse.From(job));
     }
 
-    public async Task<DashboardCommandResult<ScheduleActionResponse>> SetScheduleEnabledAsync(
+    public Task<DashboardCommandResult<ScheduleActionResponse>> SetScheduleEnabledAsync(
+        Guid scheduleId,
+        bool enabled,
+        CancellationToken cancellationToken
+    ) =>
+        _storage.ExecuteScheduleWriteAsync(
+            ct => SetScheduleEnabledInternalAsync(scheduleId, enabled, ct),
+            cancellationToken
+        );
+
+    private async Task<DashboardCommandResult<ScheduleActionResponse>> SetScheduleEnabledInternalAsync(
         Guid scheduleId,
         bool enabled,
         CancellationToken cancellationToken
@@ -215,7 +225,7 @@ internal sealed class DashboardCommandService
             partitionKey: schedule.PartitionKey
         );
 
-        await _storage.InsertAsync(job, cancellationToken);
+        await _storage.InsertWithLeaseAsync(job, cancellationToken);
         return DashboardCommandResult<JobActionResponse>.Ok(JobActionResponse.From(job));
     }
 
