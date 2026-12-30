@@ -1,6 +1,5 @@
 <Project>
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
         <Authors>Mikkel Buhl</Authors>
         <PackageProjectUrl>https://github.com/mnbuhl/Atomizer</PackageProjectUrl>
         <RepositoryUrl>https://github.com/mnbuhl/Atomizer</RepositoryUrl>

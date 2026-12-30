@@ -1,5 +1,6 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
+        <TargetFrameworks>netstandard2.0;net10.0</TargetFrameworks>
         <LangVersion>14</LangVersion>
         <Nullable>enable</Nullable>
         <ImplicitUsings>enable</ImplicitUsings>
@@ -20,9 +21,13 @@
         </AssemblyAttribute>
     </ItemGroup>
     <ItemGroup>
-        <PackageReference Include="Cronos" Version="0.13.0" />
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="10.0.16" />
-        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.16" />
-        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.16" />
+        <PackageReference Include="Cronos" Version="[0.13.0, )" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" Version="[10.0.0, )" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" Version="[10.0.0, )" />
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="[10.0.0, )" />
+    </ItemGroup>
+    <ItemGroup Condition="'$(TargetFramework)' == 'netstandard2.0'">
+        <PackageReference Include="System.Text.Json" Version="[10.0.16, )" />
+        <PackageReference Include="System.Threading.Channels" Version="[10.0.0, )" />
     </ItemGroup>
 </Project>

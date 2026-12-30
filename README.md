@@ -32,7 +32,7 @@ The dashboard gives teams a focused operational view of Atomizer: inspect queue 
 
 ## Requirements
 
-Atomizer requires .NET 10 or later. All four NuGet packages share the same release version.
+`Atomizer` and `Atomizer.Redis` support .NET Standard 2.0 and .NET 10 or later. `Atomizer.Dashboard` and `Atomizer.EntityFrameworkCore` require .NET 10 or later. All four NuGet packages share the same release version.
 
 `Atomizer.EntityFrameworkCore` requires EF Core 10. For MySQL or MariaDB, install `Microting.EntityFrameworkCore.MySql` and configure the context with `UseMySql`.
 

@@ -1,0 +1,6 @@
+<Project>
+    <PropertyGroup>
+        <AtomizerTestFramework Condition="'$(AtomizerTestFramework)' == ''">net10.0</AtomizerTestFramework>
+        <TargetFramework>$(AtomizerTestFramework)</TargetFramework>
+    </PropertyGroup>
+</Project>

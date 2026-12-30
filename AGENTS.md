@@ -25,7 +25,7 @@ dotnet csharpier format .
 
 ## Project Overview
 
-Atomizer is a background job scheduling and queueing framework for ASP.NET Core. All packages target .NET 10:
+Atomizer is a background job scheduling and queueing framework for ASP.NET Core.
 
 - `src/Atomizer` — core library.
 - `src/Atomizer.EntityFrameworkCore` — EF Core storage backend.

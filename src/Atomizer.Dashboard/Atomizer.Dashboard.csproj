@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
+        <TargetFramework>net10.0</TargetFramework>
         <PackageId>Atomizer.Dashboard</PackageId>
         <Description>Atomizer.Dashboard provides a real-time monitoring dashboard for Atomizer background jobs and schedules</Description>
         <PackageTags>jobs;queue;scheduler;dashboard;monitoring</PackageTags>
