@@ -1,5 +1,4 @@
-﻿using Atomizer.EntityFrameworkCore.Providers;
-using Atomizer.EntityFrameworkCore.Tests.TestSetup;
+﻿using Atomizer.EntityFrameworkCore.Tests.TestSetup;
 using DotNet.Testcontainers.Containers;
 using Microsoft.EntityFrameworkCore;
 
@@ -19,7 +18,6 @@ public abstract class BaseDatabaseFixture<TDbContext> : IAsyncLifetime
 
     public async ValueTask InitializeAsync()
     {
-        RelationalProviderCache.ResetInstanceForTests();
         await DatabaseContainer.StartAsync();
         DbContext = ConfigureDbContext();
 

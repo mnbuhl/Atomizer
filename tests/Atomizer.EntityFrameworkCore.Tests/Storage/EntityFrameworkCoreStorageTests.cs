@@ -42,12 +42,13 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     {
         // Arrange
         var now = _clock.UtcNow;
+        var scheduledAt = DateTimeOffset.FromUnixTimeSeconds(now.ToUnixTimeSeconds()).AddMilliseconds(125);
         var job = AtomizerJob.Create(
             QueueKey.Default,
             typeof(WriteLineMessage),
             """{ "message": "Hello, World!" }""",
             now,
-            now
+            scheduledAt
         );
 
         // Act
@@ -58,6 +59,41 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         // Assert
         jobId.Should().NotBeEmpty();
         jobId.Should().Be(job.Id);
+        var persisted = await dbContext
+            .Set<AtomizerJobEntity>()
+            .AsNoTracking()
+            .SingleAsync(j => j.Id == jobId, TestContext.Current.CancellationToken);
+        persisted.ScheduledAt.Should().Be(scheduledAt);
+    }
+
+    [Fact]
+    public async Task InsertAsync_WhenInsertingFirstJobsConcurrently_ShouldAssignDistinctPartitionSequences()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var now = _clock.UtcNow;
+        var jobs = Enumerable
+            .Range(1, 4)
+            .Select(_ =>
+                AtomizerJob.Create(
+                    QueueKey.Default,
+                    typeof(WriteLineMessage),
+                    "{}",
+                    now,
+                    now,
+                    partitionKey: new PartitionKey("concurrent")
+                )
+            )
+            .ToArray();
+
+        await Task.WhenAll(
+            jobs.Select(async job =>
+            {
+                await using var context = _dbContextFactory();
+                await _storageFactory(context).InsertAsync(job, cancellationToken);
+            })
+        );
+
+        jobs.Select(job => job.SequenceNumber).Should().BeEquivalentTo(new long?[] { 1, 2, 3, 4 });
     }
 
     [Fact]
@@ -580,6 +616,40 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task UpsertScheduleAsync_WhenSameScheduleIsCreatedConcurrently_ShouldReturnOnePersistedId()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var key = new JobKey("concurrent-schedule");
+        var now = _clock.UtcNow;
+
+        var ids = await Task.WhenAll(
+            Enumerable
+                .Range(1, 4)
+                .Select(async version =>
+                {
+                    await using var context = _dbContextFactory();
+                    var schedule = AtomizerSchedule.Create(
+                        key,
+                        QueueKey.Default,
+                        typeof(WriteLineMessage),
+                        $"{{\"version\":{version}}}",
+                        Schedule.Every().Minute(),
+                        TimeZoneInfo.Utc,
+                        now
+                    );
+
+                    return await _storageFactory(context).UpsertScheduleAsync(schedule, cancellationToken);
+                })
+        );
+
+        await using var verification = _dbContextFactory();
+        var persisted = await verification
+            .Set<AtomizerScheduleEntity>()
+            .SingleAsync(schedule => schedule.JobKey == key.ToString(), cancellationToken);
+        ids.Should().OnlyContain(id => id == persisted.Id);
+    }
+
+    [Fact]
     public async Task UpsertScheduleAsync_WhenScheduleDoesNotExist_ShouldInsertSchedule()
     {
         // Arrange
@@ -726,6 +796,11 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
 
         dbContext.ChangeTracker.Clear();
 
+        var originalState = await dbContext
+            .Set<AtomizerScheduleEntity>()
+            .AsNoTracking()
+            .SingleAsync(s => s.Id == schedule.Id, TestContext.Current.CancellationToken);
+
         var registration = AtomizerSchedule.Create(
             schedule.JobKey,
             QueueKey.Default,
@@ -747,8 +822,8 @@ public abstract class EntityFrameworkCoreStorageTests : IAsyncLifetime
         scheduleId.Should().Be(schedule.Id);
         updatedScheduleEntity.Should().NotBeNull();
         updatedScheduleEntity.Enabled.Should().BeFalse();
-        updatedScheduleEntity.NextRunAt.Should().BeCloseTo(now.AddHours(-1), TimeSpan.FromTicks(10));
-        updatedScheduleEntity.LastEnqueueAt.Should().BeCloseTo(now.AddHours(-2), TimeSpan.FromTicks(10));
+        updatedScheduleEntity.NextRunAt.Should().Be(originalState.NextRunAt);
+        updatedScheduleEntity.LastEnqueueAt.Should().Be(originalState.LastEnqueueAt);
         updatedScheduleEntity.Payload.Should().Be("""{ "message": "Updated Schedule" }""");
     }
 
@@ -892,3 +967,7 @@ public class MySqlStorageTestsExecutor(MySqlDatabaseFixture fixture)
 [Collection(nameof(SqlServerDatabaseFixture))]
 public class SqlServerStorageTestsExecutor(SqlServerDatabaseFixture fixture)
     : EntityFrameworkCoreStorageTests(fixture.CreateNewDbContext);
+
+[Collection(nameof(MySqlDatabaseFixture))]
+public class OracleMySqlStorageTestsExecutor(MySqlDatabaseFixture fixture)
+    : EntityFrameworkCoreStorageTests(fixture.CreateOracleDbContext);

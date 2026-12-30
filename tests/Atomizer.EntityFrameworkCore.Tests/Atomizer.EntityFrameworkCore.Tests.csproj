@@ -38,6 +38,7 @@
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
         <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
         <PackageReference Include="NSubstitute" Version="5.3.0" />
+        <PackageReference Include="MySql.EntityFrameworkCore" Version="10.0.12" />
         <PackageReference Include="Microting.EntityFrameworkCore.MySql" Version="10.0.16" />
         <PackageReference Include="Testcontainers.MsSql" Version="4.6.0" />
         <PackageReference Include="Testcontainers.MySql" Version="4.6.0" />

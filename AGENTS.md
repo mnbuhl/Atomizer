@@ -48,8 +48,8 @@ Public entry point: `IAtomizerClient` supports `EnqueueAsync<TPayload>`, `Schedu
 
 - In-memory storage uses `ConcurrentDictionary<Guid, AtomizerJob>` plus queue indexes and retains only recent terminal jobs.
 - EF Core storage uses `AtomizerJobEntity`, `AtomizerJobErrorEntity`, and `AtomizerScheduleEntity`; register with `modelBuilder.AddAtomizerEntities(schema: "atomizer")`.
-- Supported EF providers: SQL Server, PostgreSQL, and MySQL. Unsupported providers require `AllowUnsafeProviderFallback = true`.
-- EF due-job acquisition uses provider SQL via `ISqlDialect` for atomic locking / skip-locked behavior.
+- Configure the PostgreSQL, SQL Server, or MySQL context with `UseLocking()` after the database provider.
+- EF polling uses skip-locked queries inside a transaction. Schedule upserts and partitioned inserts use database advisory locks.
 
 ## Code Standards
 

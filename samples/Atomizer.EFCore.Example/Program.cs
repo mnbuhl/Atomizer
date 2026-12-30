@@ -5,6 +5,7 @@ using Atomizer.EFCore.Example.Data.SqlServer;
 using Atomizer.EFCore.Example.Entities;
 using Atomizer.EFCore.Example.Handlers;
 using Atomizer.EntityFrameworkCore;
+using EntityFrameworkCore.Locking;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 
@@ -42,6 +43,7 @@ builder.Services.AddAtomizerDashboard(options =>
 
 builder.Services.AddDbContext<ExamplePostgresContext>(o =>
     o.UseNpgsql(builder.Configuration.GetConnectionString("postgresql"))
+        .UseLocking()
         .EnableDetailedErrors()
         .EnableSensitiveDataLogging()
 );
@@ -50,12 +52,14 @@ builder.Services.AddDbContext<ExampleMySqlContext>(o =>
             builder.Configuration.GetConnectionString("mysql"),
             ServerVersion.AutoDetect(builder.Configuration.GetConnectionString("mysql"))
         )
+        .UseLocking()
         .EnableDetailedErrors()
         .EnableSensitiveDataLogging()
 );
 
 builder.Services.AddDbContext<ExampleSqlServerContext>(o =>
     o.UseSqlServer(builder.Configuration.GetConnectionString("mssql"))
+        .UseLocking()
         .EnableDetailedErrors()
         .EnableSensitiveDataLogging()
 );

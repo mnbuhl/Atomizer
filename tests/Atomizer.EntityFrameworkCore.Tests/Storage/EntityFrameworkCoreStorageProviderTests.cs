@@ -2,6 +2,7 @@ using Atomizer.Core;
 using Atomizer.EntityFrameworkCore.Storage;
 using Atomizer.EntityFrameworkCore.Tests.TestSetup;
 using AwesomeAssertions;
+using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using NSubstitute;
@@ -11,7 +12,7 @@ namespace Atomizer.EntityFrameworkCore.Tests.Storage;
 public sealed class EntityFrameworkCoreStorageProviderTests
 {
     [Fact]
-    public void Constructor_WhenProviderIsUnsupported_ShouldFailFast()
+    public void Constructor_WhenLockingIsMissing_ShouldFailFast()
     {
         var options = new DbContextOptionsBuilder<UnsupportedProviderDbContext>()
             .UseSqlite("Data Source=:memory:")
@@ -27,9 +28,12 @@ public sealed class EntityFrameworkCoreStorageProviderTests
                 Substitute.For<IAtomizerClock>()
             );
 
-        act.Should()
-            .Throw<NotSupportedException>()
-            .WithMessage("*Microsoft.EntityFrameworkCore.Sqlite*SQL Server*PostgreSQL*MySQL*");
+        act.Should().Throw<InvalidOperationException>().WithMessage("*UseLocking()*");
+        var configureLocking = () => new DbContextOptionsBuilder().UseSqlite("Data Source=:memory:").UseLocking();
+        configureLocking
+            .Should()
+            .Throw<LockingConfigurationException>()
+            .WithMessage("*Microsoft.EntityFrameworkCore.Sqlite*");
     }
 
     public sealed class UnsupportedProviderDbContext(DbContextOptions<UnsupportedProviderDbContext> options)

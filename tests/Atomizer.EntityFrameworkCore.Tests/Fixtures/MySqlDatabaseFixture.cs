@@ -1,5 +1,7 @@
-﻿using Atomizer.EntityFrameworkCore.Tests.TestSetup.MySql;
+﻿using Atomizer.EntityFrameworkCore.Tests.TestSetup;
+using Atomizer.EntityFrameworkCore.Tests.TestSetup.MySql;
 using DotNet.Testcontainers.Builders;
+using EntityFrameworkCore.Locking;
 using Microsoft.EntityFrameworkCore;
 using Testcontainers.MySql;
 
@@ -18,6 +20,14 @@ public class MySqlDatabaseFixture : BaseDatabaseFixture<MySqlDbContext>, ICollec
                 .Build()
         ) { }
 
+    public TestDbContext CreateOracleDbContext() =>
+        new OracleMySqlDbContext(
+            new DbContextOptionsBuilder<OracleMySqlDbContext>()
+                .UseMySQL(DatabaseContainer.GetConnectionString())
+                .UseLocking()
+                .Options
+        );
+
     protected override MySqlDbContext ConfigureDbContext()
     {
         var optionsBuilder = new DbContextOptionsBuilder<MySqlDbContext>();
@@ -26,6 +36,17 @@ public class MySqlDatabaseFixture : BaseDatabaseFixture<MySqlDbContext>, ICollec
             ServerVersion.AutoDetect(DatabaseContainer.GetConnectionString())
         );
 
-        return new MySqlDbContext(optionsBuilder.Options);
+        return new MySqlDbContext(optionsBuilder.UseLocking().Options);
+    }
+
+    private sealed class OracleMySqlDbContext(DbContextOptions<OracleMySqlDbContext> options) : TestDbContext(options)
+    {
+        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        {
+            configurationBuilder
+                .Properties<DateTimeOffset>()
+                .HaveConversion<UtcDateTimeOffsetConverter>()
+                .HavePrecision(6);
+        }
     }
 }

@@ -2,6 +2,16 @@
   "version": 1,
   "dependencies": {
     "net10.0": {
+      "EntityFrameworkCore.Locking": {
+        "type": "Direct",
+        "requested": "[2.1.0-preview.1, )",
+        "resolved": "2.1.0-preview.1",
+        "contentHash": "lOrtT07I6eLqPXthzv5CJTHYe0Voq0qeGyGKQnImf79ZX7jD71OOakSK5ShBRyVp+nyF4xI/IqTnkWR1yrPdDg==",
+        "dependencies": {
+          "Microsoft.EntityFrameworkCore.Relational": "[10.0.0, 12.0.0)",
+          "System.IO.Hashing": "8.0.0"
+        }
+      },
       "Microsoft.EntityFrameworkCore": {
         "type": "Direct",
         "requested": "[10.0.0, )",
@@ -142,6 +152,11 @@
         "type": "Transitive",
         "resolved": "10.0.0",
         "contentHash": "inRnbpCS0nwO/RuoZIAqxQUuyjaknOOnCEZB55KSMMjRhl0RQDttSmLSGsUJN3RQ3ocf5NDLFd2mOQViHqMK5w=="
+      },
+      "System.IO.Hashing": {
+        "type": "Transitive",
+        "resolved": "8.0.0",
+        "contentHash": "ne1843evDugl0md7Fjzy6QjJrzsjh46ZKbhf8GwBXb5f/gw97J4bxMs0NQKifDuThh/f0bZ0e62NPl1jzTuRqA=="
       },
       "atomizer": {
         "type": "Project",
