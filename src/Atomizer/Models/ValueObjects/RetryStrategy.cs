@@ -180,21 +180,9 @@ public sealed class RetryStrategy : ValueObject
         }
     }
 
-#if NET6_0_OR_GREATER
     private static TimeSpan ApplyJitter(TimeSpan interval)
     {
         var jitterFactor = 0.8 + Random.Shared.NextDouble() * 0.4; // Random factor between 0.8 and 1.2
         return TimeSpan.FromMilliseconds(interval.TotalMilliseconds * jitterFactor);
     }
-#else
-    private static readonly ThreadLocal<Random> _random = new ThreadLocal<Random>(() =>
-        new Random(Guid.NewGuid().GetHashCode())
-    );
-
-    private static TimeSpan ApplyJitter(TimeSpan interval)
-    {
-        var jitterFactor = 0.8 + _random.Value!.NextDouble() * 0.4; // Random factor between 0.8 and 1.2
-        return TimeSpan.FromMilliseconds(interval.TotalMilliseconds * jitterFactor);
-    }
-#endif
 }

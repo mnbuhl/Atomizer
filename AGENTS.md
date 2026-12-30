@@ -25,10 +25,12 @@ dotnet csharpier format .
 
 ## Project Overview
 
-Atomizer is a background job scheduling and queueing framework for ASP.NET Core, shipped as two packages:
+Atomizer is a background job scheduling and queueing framework for ASP.NET Core. All packages target .NET 10:
 
-- `src/Atomizer` — core library targeting `netstandard2.0;net8.0;net10.0`.
-- `src/Atomizer.EntityFrameworkCore` — EF Core storage backend targeting `net6.0;net8.0;net10.0`.
+- `src/Atomizer` — core library.
+- `src/Atomizer.EntityFrameworkCore` — EF Core storage backend.
+- `src/Atomizer.Redis` — Redis storage backend.
+- `src/Atomizer.Dashboard` — ASP.NET Core monitoring dashboard.
 
 Public entry point: `IAtomizerClient` supports `EnqueueAsync<TPayload>`, `ScheduleAsync<TPayload>`, and `ScheduleRecurringAsync<TPayload>`.
 
@@ -55,7 +57,6 @@ Public entry point: `IAtomizerClient` supports `EnqueueAsync<TPayload>`, `Schedu
 - Use `Microsoft.Extensions.DependencyInjection` and `Microsoft.Extensions.Logging` patterns already present.
 - Run CSharpier before committing (`.csharpierrc`: 4 spaces, width 120).
 - XML documentation is required for all public APIs.
-- Core targets `netstandard2.0`; guard newer APIs such as `IAsyncDisposable` / `await using` with `#if NETCOREAPP3_0_OR_GREATER`.
 - Public consumer APIs generally live in namespace `Atomizer`; internal namespaces mirror folders.
 - One public type per file; filenames match type names.
 - Prefer guard clauses and short methods. `CancellationToken` is the last parameter.

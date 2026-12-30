@@ -2,6 +2,7 @@ using Atomizer.EntityFrameworkCore;
 using Atomizer.EntityFrameworkCore.Entities;
 using Atomizer.FlowTests.Infrastructure;
 using DotNet.Testcontainers.Containers;
+using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Testcontainers.MsSql;
@@ -102,13 +103,20 @@ public sealed class MySqlFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 public sealed class SqlServerFlowTestDriver : EntityFrameworkCoreFlowTestDriver
 {
     public SqlServerFlowTestDriver()
-        : base(new MsSqlBuilder().Build(), "Atomizer") { }
+        : base(
+            new MsSqlBuilder(
+                Environment.GetEnvironmentVariable("ATOMIZER_SQL_SERVER_TEST_IMAGE")
+                    ?? "mcr.microsoft.com/mssql/server:2022-CU14-ubuntu-22.04"
+            ).Build(),
+            "Atomizer"
+        ) { }
 
     public override string Name => "SQL Server";
 
     protected override void ConfigureProvider(DbContextOptionsBuilder<FlowTestDbContext> optionsBuilder)
     {
-        optionsBuilder.UseSqlServer(ConnectionString);
+        var connectionString = new SqlConnectionStringBuilder(ConnectionString) { InitialCatalog = "atomizer" };
+        optionsBuilder.UseSqlServer(connectionString.ConnectionString);
     }
 }
 

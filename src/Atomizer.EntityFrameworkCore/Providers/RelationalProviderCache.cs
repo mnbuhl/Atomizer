@@ -81,7 +81,7 @@ internal sealed class RelationalProviderCache
         {
             "Microsoft.EntityFrameworkCore.SqlServer" => DatabaseProvider.SqlServer,
             "Npgsql.EntityFrameworkCore.PostgreSQL" => DatabaseProvider.PostgreSql,
-            "Pomelo.EntityFrameworkCore.MySql" or "MySql.EntityFrameworkCore" => DatabaseProvider.MySql,
+            "Microting.EntityFrameworkCore.MySql" or "MySql.EntityFrameworkCore" => DatabaseProvider.MySql,
             _ => null,
         };
 
@@ -105,7 +105,7 @@ internal sealed class RelationalProviderCache
         {
             DatabaseProvider.SqlServer => "Microsoft.EntityFrameworkCore.SqlServer",
             DatabaseProvider.PostgreSql => "Npgsql.EntityFrameworkCore.PostgreSQL",
-            DatabaseProvider.MySql => "Pomelo.EntityFrameworkCore.MySql",
+            DatabaseProvider.MySql => "Microting.EntityFrameworkCore.MySql",
             _ => throw new NotSupportedException($"Database provider {provider} is not supported."),
         };
 }

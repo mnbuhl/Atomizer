@@ -8,7 +8,7 @@ public enum DatabaseProvider
     /// <summary>PostgreSQL via Npgsql.</summary>
     PostgreSql,
 
-    /// <summary>MySQL or MariaDB via Pomelo.</summary>
+    /// <summary>MySQL or MariaDB via Microting.</summary>
     MySql,
 
     /// <summary>Microsoft SQL Server.</summary>
