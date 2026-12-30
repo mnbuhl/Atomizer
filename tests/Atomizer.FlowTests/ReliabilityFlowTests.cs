@@ -81,7 +81,13 @@ public abstract partial class AtomizerFlowTests
     public async Task VisibilityTimeout_WhenJobOutlastsTimeout_ShouldRunJobOnce()
     {
         // A second host competes for the same queue wherever the storage is shared between hosts.
-        Action<FlowHostOptions> configure = options => options.QueueVisibilityTimeout = TimeSpan.FromSeconds(1);
+        // The default 200 ms stale-server timeout lets either host recover the other's running job after a short stall,
+        // which is a different path from the lease expiry tested here.
+        Action<FlowHostOptions> configure = options =>
+        {
+            options.QueueVisibilityTimeout = TimeSpan.FromSeconds(1);
+            options.ConfigureProcessing = processing => processing.StaleServerTimeout = TimeSpan.FromMinutes(1);
+        };
         var host = await StartHostAsync(configure);
         await StartHostAsync(configure);
         var key = NewKey();
