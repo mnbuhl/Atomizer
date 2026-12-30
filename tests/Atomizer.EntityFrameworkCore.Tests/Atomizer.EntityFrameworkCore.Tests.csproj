@@ -4,7 +4,6 @@
         <Nullable>enable</Nullable>
         <OutputType>Exe</OutputType>
         <RootNamespace>Atomizer.EntityFrameworkCore.Tests</RootNamespace>
-        <TargetFrameworks>net6.0;net8.0;net10.0</TargetFrameworks>
         <LangVersion>12</LangVersion>
         <IsPackable>false</IsPackable>
         <IsTestProject>true</IsTestProject>
@@ -30,16 +29,16 @@
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="6.0.0">
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
             <PrivateAssets>all</PrivateAssets>
             <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
         </PackageReference>
-        <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="6.0.0" />
-        <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="6.0.0" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
+        <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.13.0" />
-        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="6.0.0" />
+        <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
         <PackageReference Include="NSubstitute" Version="5.3.0" />
-        <PackageReference Include="Pomelo.EntityFrameworkCore.MySql" Version="6.0.0" />
+        <PackageReference Include="Microting.EntityFrameworkCore.MySql" Version="10.0.16" />
         <PackageReference Include="Testcontainers.MsSql" Version="4.6.0" />
         <PackageReference Include="Testcontainers.MySql" Version="4.6.0" />
         <PackageReference Include="Testcontainers.PostgreSql" Version="4.6.0" />

@@ -30,6 +30,12 @@ The dashboard gives teams a focused operational view of Atomizer: inspect queue 
 
 ![Atomizer Dashboard jobs view](assets/atomizer-dashboard-logo-branding-dark.png)
 
+## Requirements
+
+`Atomizer` and `Atomizer.Redis` support .NET Standard 2.0 and .NET 10 or later. `Atomizer.Dashboard` and `Atomizer.EntityFrameworkCore` require .NET 10 or later. All four NuGet packages share the same release version.
+
+`Atomizer.EntityFrameworkCore` requires EF Core 10. For MySQL or MariaDB, install `Microting.EntityFrameworkCore.MySql` and configure the context with `UseMySql`.
+
 ## Quick Start
 Get up and running in minutes:
 
@@ -311,6 +317,9 @@ builder.Services.AddAtomizerDashboard(options =>
 Do not put long-lived shared secrets in `Client.RequestHeaders`; those values are rendered into the dashboard page and are visible to the browser. Use them for request metadata such as CSRF tokens or short-lived per-user tokens.
 
 ## Contributing
+
+Local Compose and the SQL integration and flow tests use the Azure SQL Database container.
+
 1. Fork the repository.
 2. Create a new branch (feature/xyz).
 3. Commit your changes with clear messages.

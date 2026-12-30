@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <TargetFrameworks>net6.0;net8.0;net10.0</TargetFrameworks>
+        <TargetFramework>net10.0</TargetFramework>
         <PackageId>Atomizer.Dashboard</PackageId>
         <Description>Atomizer.Dashboard provides a real-time monitoring dashboard for Atomizer background jobs and schedules</Description>
         <PackageTags>jobs;queue;scheduler;dashboard;monitoring</PackageTags>
@@ -33,19 +33,21 @@
     </ItemGroup>
     <Target
         Name="BuildSpa"
-        BeforeTargets="DispatchToInnerBuilds"
-        Condition=" '$(SkipSpaBuild)' != 'true' AND Exists('$(SpaProjectDir)/package.json') AND '$(TargetFramework)' == '' "
-        Inputs="$(SpaProjectDir)/package-lock.json;$(SpaProjectDir)/tsconfig.json;$(SpaProjectDir)/vite.config.ts;@(SpaSourceFiles)"
+        Condition=" '$(SkipSpaBuild)' != 'true' AND Exists('$(SpaProjectDir)/package.json') "
+        Inputs="$(SpaProjectDir)/package.json;$(SpaProjectDir)/package-lock.json;$(SpaProjectDir)/tsconfig.json;$(SpaProjectDir)/vite.config.ts;@(SpaSourceFiles)"
         Outputs="$(SpaProjectDir)/dist/index.html"
     >
         <Exec Command="node --version" ConsoleToMSBuild="true" />
         <Exec Command="npm ci" WorkingDirectory="$(SpaProjectDir)" />
         <Exec Command="npm run build" WorkingDirectory="$(SpaProjectDir)" />
     </Target>
-    <ItemGroup>
-        <EmbeddedResource
-            Include="frontend/dist/**/*.*"
-            LogicalName="Atomizer.Dashboard.Spa.%(RecursiveDir)%(Filename)%(Extension)"
-        />
-    </ItemGroup>
+    <Target Name="EmbedSpa" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildSpa">
+        <ItemGroup>
+            <SpaDistFile Include="frontend/dist/**/*.*" />
+            <EmbeddedResource
+                Include="@(SpaDistFile)"
+                LogicalName="Atomizer.Dashboard.Spa.$([System.String]::Copy('%(SpaDistFile.RecursiveDir)').Replace('\', '/'))%(SpaDistFile.Filename)%(SpaDistFile.Extension)"
+            />
+        </ItemGroup>
+    </Target>
 </Project>
